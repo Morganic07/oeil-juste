@@ -1,13 +1,13 @@
 /* L'œil juste — épreuves de mémoire.
    Contrairement aux épreuves de géométrie (un clic sur la planche), chacune
    pilote sa propre interface posée sur la planche, puis rend un score sur 100.
-   Les deux démarrent directement à un niveau difficile et montent d'un cran à
-   chaque réussite, sans plafond : on joue jusqu'à l'erreur.
+   Toutes montent d'un cran à chaque réussite : on joue jusqu'à l'erreur, ou
+   jusqu'au plafond d'affichage.
 
    Contrat : start(root, api) → { stop() }
      api.finish({ score, text })  fin de l'épreuve (text : HTML du bilan)
      api.instr(html)              consigne sous la planche
-     api.hint({ text, grid })     ce que la régie doit afficher
+     api.hint({ text, grid, seq }) ce que la régie doit afficher
      api.assist()                 'off' | 'on'
 */
 (function (root) {
@@ -222,11 +222,165 @@
   };
 
   /* ------------------------------------------------------------------ */
+  /* Courbe en cloche du bilan : où tombe le score parmi des valeurs courantes.
+     Elle est illustrative, pas mesurée, et la légende le dit. */
+  function bellCurve({ value, mean, sd, band, lo, hi, label }) {
+    const Wc = 560, Hc = 250, x0 = 40, x1 = 520, base = 200, top = 40;
+    const xOf = (v) => x0 + (clamp(v, lo, hi) - lo) / (hi - lo) * (x1 - x0);
+    const yOf = (v) => base - (base - top) * Math.exp(-((v - mean) ** 2) / (2 * sd * sd));
+    const steps = 120;
+    let d = '';
+    for (let i = 0; i <= steps; i++) {
+      const v = lo + (hi - lo) * i / steps;
+      d += `${i ? 'L' : 'M'}${xOf(v).toFixed(1)} ${yOf(v).toFixed(1)}`;
+    }
+    const bx0 = xOf(band[0]), bx1 = xOf(band[1]);
+    const mx = xOf(value), my = yOf(clamp(value, lo, hi));
+    const side = mx > x1 - 40 ? -1 : 1;
+    return `
+      <figure class="bell">
+        <svg viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="Votre score, ${value}, placé sur une courbe en cloche. Repère entre ${band[0]} et ${band[1]}.">
+          <rect class="bell-band" x="${bx0}" y="${top - 12}" width="${bx1 - bx0}" height="${base - top + 12}"/>
+          <line class="bell-axis" x1="${x0 - 20}" y1="${base}" x2="${x1 + 20}" y2="${base}"/>
+          <path class="bell-curve" d="${d}"/>
+          <line class="bell-drop" x1="${mx}" y1="${my}" x2="${mx}" y2="${base}"/>
+          <circle class="bell-dot" cx="${mx}" cy="${my}" r="6"/>
+          <text class="bell-value" x="${mx + 12 * side}" y="${my - 8}" text-anchor="${side > 0 ? 'start' : 'end'}">${value}</text>
+          <path class="bell-brace" d="M${bx0} ${base + 8}v6H${bx1}v-6"/>
+          <text class="bell-band-label" x="${(bx0 + bx1) / 2}" y="${base + 34}" text-anchor="middle">Repère (${band[0]}–${band[1]})</text>
+          <text class="bell-end" x="${x0 - 20}" y="${base + 34}">Plus bas</text>
+          <text class="bell-end" x="${x1 + 20}" y="${base + 34}" text-anchor="end">Plus haut</text>
+        </svg>
+        <figcaption>${label}</figcaption>
+      </figure>`;
+  }
+
+  /* ------------------------------------------------------------------ */
+  const ordre = {
+    id: 'ordre',
+    kind: 'task',
+    family: 'mind',
+    seconds: 60,
+    name: 'L’ordre',
+    blurb: 'Des nombres éparpillés sur une grille. Retenez leur place, puis cliquez-les dans l’ordre.',
+    instruction: 'Retenez où sont les nombres, puis cliquez sur 1 pour les cacher.',
+    icon: ICON('<rect x="3" y="7" width="26" height="18" rx="2"/><path d="M8 12.5l1.6-1V17"/><path d="M19 12h3.2l-2 2.2a1.8 1.8 0 1 1-1.5 2.9"/><rect x="12" y="18" width="4" height="4" rx=".8" fill="currentColor"/>'),
+    start(rootEl, api) {
+      const COLS = 8, ROWS = 5;   // 40 places, de quoi loger le plafond
+      const FIRST = 4;            // nombres au premier niveau
+      const TOP = 16;             // longueur qui vaut 100 points
+      const LIMIT = 24;           // plafond : au-delà, la grille devient illisible
+      const LIVES = 3;
+      // Une erreur coûte une vie mais ne raccourcit pas la suite : on rejoue la même longueur,
+      // sur une nouvelle disposition. Pas de chrono pour mémoriser : cliquer sur 1 lance la manche.
+      let n = FIRST, best = 0, lives = LIVES, next = 1, phase = 'show';
+      let spots = [];             // spots[k] = case du nombre k + 1
+      let timers = [];
+      const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+      const cellOf = (k) => rootEl.querySelector(`.seq-cell[data-n="${k}"]`);
+
+      const hint = () => api.hint({
+        text: `${n} nombres`,
+        seq: { cols: COLS, rows: ROWS, cells: spots.map((i, k) => [i, k + 1]), next },
+      });
+
+      function round() {
+        spots = shuffle([...Array(COLS * ROWS).keys()]).slice(0, n);
+        const at = new Map(spots.map((i, k) => [i, k + 1]));
+        next = 1;
+        phase = 'show';
+        rootEl.innerHTML = `
+          <div class="task-center">
+            <p class="task-kicker seq-stats">${n} nombres, ${lives} vie${lives > 1 ? 's' : ''}</p>
+            <div class="seq-grid" style="--cols:${COLS};--rows:${ROWS}" role="group" aria-label="Grille de ${n} nombres">
+              ${[...Array(COLS * ROWS).keys()].map((i) => at.has(i)
+                ? `<button type="button" class="seq-cell" data-n="${at.get(i)}" aria-label="${at.get(i)}">${at.get(i)}</button>`
+                : '<span class="seq-gap"></span>').join('')}
+            </div>
+          </div>`;
+        api.instr('Prenez votre temps, puis cliquez sur 1&nbsp;: les autres nombres se cachent.');
+        hint();
+      }
+
+      function tap(cell) {
+        if (phase !== 'show' && phase !== 'input') return;
+        if (cell.classList.contains('is-ok')) return;
+        const k = Number(cell.dataset.n);
+        // Pendant la mémorisation, seul le 1 réagit : un clic égaré ne coûte rien.
+        if (phase === 'show' && k !== 1) return;
+        if (k === next) {
+          if (phase === 'show') {
+            phase = 'input';
+            rootEl.querySelectorAll('.seq-cell').forEach((c) => {
+              c.classList.add('is-masked');
+              c.setAttribute('aria-label', 'Case cachée');
+            });
+            api.instr(`Cliquez les cases dans l’ordre, de 1 à ${n}.`);
+          }
+          cell.classList.add('is-ok');
+          next += 1;
+          hint();
+          if (next > n) {
+            phase = 'wait';
+            best = n;
+            if (n >= LIMIT) return later(end, 600);
+            n += 1;
+            later(round, 650);
+          }
+          return;
+        }
+        // Mauvaise case : on dévoile tout, l'erreur en rose, puis on rejoue ou on s'arrête.
+        phase = 'wait';
+        lives -= 1;
+        cell.classList.add('is-bad');
+        rootEl.querySelectorAll('.seq-cell').forEach((c) => {
+          c.classList.remove('is-masked');
+          c.setAttribute('aria-label', c.dataset.n);
+          if (!c.classList.contains('is-ok') && c !== cell) c.classList.add('is-missed');
+        });
+        const target = cellOf(next);
+        if (target) target.classList.add('is-expected');
+        const stats = rootEl.querySelector('.seq-stats');
+        if (stats) stats.textContent = lives > 0 ? `Raté : il fallait le ${next}. Plus que ${lives} vie${lives > 1 ? 's' : ''}.` : `Raté : il fallait le ${next}.`;
+        if (lives <= 0) return later(end, 1400);
+        later(round, 1600);
+      }
+
+      function end() {
+        phase = 'over';
+        // 4 nombres réussis : 8 points ; 16 et plus : 100.
+        const score = best < FIRST ? 0 : Math.round(clamp((best - FIRST + 1) / (TOP - FIRST + 1), 0, 1) * 100);
+        rootEl.innerHTML = `
+          <div class="task-center">
+            <p class="task-kicker">${best >= LIMIT ? 'Plafond atteint' : 'Plus de vie'}</p>
+            ${bellCurve({
+              value: best, mean: 7, sd: 2.2, band: [5, 9], lo: 0, hi: 18,
+              label: 'Courbe illustrative&nbsp;: le repère situe l’empan courant de la mémoire immédiate (7 ± 2), pas une mesure des scores des joueurs.',
+            })}
+          </div>`;
+        api.finish({
+          score,
+          text: best
+            ? `Vous avez remis <span class="hit">${best} nombres</span> dans l’ordre.`
+            : `La première suite de ${FIRST} nombres n’a pas été retrouvée.`,
+        });
+      }
+
+      rootEl.addEventListener('click', (e) => {
+        const cell = e.target.closest('.seq-cell');
+        if (cell) tap(cell);
+      });
+      round();
+      return { stop() { timers.forEach(clearTimeout); timers = []; } };
+    },
+  };
+
+  /* ------------------------------------------------------------------ */
   for (const g of G.games) {
     if (!g.family) g.family = 'eye';
     if (!g.seconds) g.seconds = g.id === 'correlation' ? 10 : 8;
   }
-  for (const t of [chiffres, cases]) {
+  for (const t of [chiffres, cases, ordre]) {
     t.practiceRounds = 1;
     G.games.push(t);
     G.byId[t.id] = t;

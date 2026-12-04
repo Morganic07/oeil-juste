@@ -69,7 +69,7 @@
   <ul>
     <li>Tapez <kbd>oeil</kbd> dans le jeu pour activer ou couper l’aimant.</li>
     <li>Tapez <kbd>regie</kbd> dans le jeu pour rouvrir cette fenêtre.</li>
-    <li>Chiffres et cases&nbsp;: la réponse reste affichée ci-dessus pendant toute la manche, y compris quand le jeu l’a déjà cachée. L’aimant n’agit pas sur ces deux épreuves.</li>
+    <li>Chiffres, cases et ordre&nbsp;: la réponse reste affichée ci-dessus pendant toute la manche, y compris quand le jeu l’a déjà cachée. L’aimant n’agit pas sur ces trois épreuves.</li>
     <li>Témoin discret dans le jeu&nbsp;: le reflet blanc de l’œil du logo disparaît quand l’aimant est actif.</li>
   </ul>
   <p id="lost" hidden>Le jeu ne répond pas. Rouvrez la régie depuis le jeu en tapant <kbd>regie</kbd>.</p>
@@ -128,7 +128,26 @@
     // Épreuves de réflexes et de mémoire : la réponse en clair, et la grille à cliquer.
     function drawTask(d) {
       const t = d.task || {};
-      if (t.grid) {
+      if (t.seq) {
+        // L'ordre : chaque nombre à sa place, le prochain à cliquer en jaune, les trouvés estompés.
+        const { cols, rows, cells, next } = t.seq;
+        const gap = 10, cell = Math.min((G.W - 80 - gap * (cols - 1)) / cols, (G.H - 80 - gap * (rows - 1)) / rows);
+        const x0 = (G.W - cols * cell - gap * (cols - 1)) / 2, y0 = (G.H - rows * cell - gap * (rows - 1)) / 2;
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `800 ${Math.round(cell * 0.5)}px "Bricolage Grotesque", system-ui, sans-serif`;
+        for (const [i, k] of cells) {
+          const x = x0 + (i % cols) * (cell + gap), y = y0 + Math.floor(i / cols) * (cell + gap);
+          const color = k < next ? 'rgba(234,241,247,.18)' : k === next ? G.C.user : G.C.truth;
+          ctx.strokeStyle = color;
+          ctx.fillStyle = color;
+          ctx.lineWidth = 3;
+          ctx.strokeRect(x, y, cell, cell);
+          ctx.fillText(String(k), x + cell / 2, y + cell / 2 + 2);
+        }
+        ctx.restore();
+      } else if (t.grid) {
         const { n, targets, found } = t.grid;
         const side = 520, gap = 10, cell = (side - gap * (n - 1)) / n;
         const x0 = (G.W - side) / 2, y0 = (G.H - side) / 2;
@@ -151,7 +170,7 @@
         ctx.fillText(t.text, G.W / 2, G.H / 2);
         ctx.restore();
       }
-      const where = t.grid ? 'cliquez les cases roses' : t.text ? `<b>${t.text}</b>` : 'en cours';
+      const where = t.seq ? `cliquez la case <b>${t.seq.next}</b> (en jaune)` : t.grid ? 'cliquez les cases roses' : t.text ? `<b>${t.text}</b>` : 'en cours';
       status.innerHTML = `${d.gameName}&nbsp;: ${where}.`;
     }
 
