@@ -310,8 +310,9 @@ main { padding: 0 clamp(var(--s4), 4vw, var(--s7)) var(--s8); max-width: 1240px;
 
 .vm-grid {
   --n: 3;
-  display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 8px;
-  width: min(380px, 100%, 52vh); aspect-ratio: 1;
+  display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 6px;
+  /* ~56 px par case : la grille grandit avec le niveau, dans la limite de la planche */
+  width: min(calc(var(--n) * 56px), 100%, 60vh); aspect-ratio: 1;
 }
 .vm-cell {
   border: 0; border-radius: 6px; cursor: pointer;
@@ -328,8 +329,6 @@ main { padding: 0 clamp(var(--s4), 4vw, var(--s7)) var(--s8); max-width: 1240px;
 /* ---------- accueil : familles d'épreuves ---------- */
 .tile-group + .tile-group { margin-top: var(--s6); }
 .tile-group h3 { font-size: 18px; font-weight: 600; color: var(--muted); margin-top: var(--s5); }
-.tiles-4 { grid-template-columns: repeat(4, 1fr); }
-
 /* ---------- résultats ---------- */
 #results { padding-top: clamp(var(--s6), 6vw, var(--s8)); max-width: 860px; margin: 0 auto; }
 .result-hero { display: flex; align-items: center; gap: clamp(var(--s5), 5vw, var(--s7)); flex-wrap: wrap; }

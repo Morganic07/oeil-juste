@@ -117,7 +117,7 @@
 
   const FAMILIES = [
     { id: 'eye', title: 'Coup d’œil', cls: 'tiles' },
-    { id: 'mind', title: 'Réflexes et mémoire', cls: 'tiles tiles-4' },
+    { id: 'mind', title: 'Mémoire', cls: 'tiles' },
   ];
 
   function renderHome() {
