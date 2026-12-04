@@ -29,6 +29,29 @@
   const toDeg = (r) => (r * 180) / Math.PI;
   const toRad = (d) => (d * Math.PI) / 180;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const gauss = () => {
+    let u = 0, v = 0;
+    while (!u) u = Math.random();
+    while (!v) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(TAU * v);
+  };
+  const pearson = (xs, ys) => {
+    const n = xs.length;
+    const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+    let sxy = 0, sxx = 0, syy = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - mx, dy = ys[i] - my;
+      sxy += dx * dy; sxx += dx * dx; syy += dy * dy;
+    }
+    return sxy / Math.sqrt(sxx * syy);
+  };
+
+  /* Épreuve corrélation : nuage de points en haut, échelle de 0 à 1 en bas. */
+  const PLOT = { x: 250, y: 30, w: 400, h: 400 };
+  const SCALE = { x0: 150, x1: 750, y: 505 };
+  const scaleX = (v) => SCALE.x0 + v * (SCALE.x1 - SCALE.x0);
+  const scaleValue = (p) => clamp((p.x - SCALE.x0) / (SCALE.x1 - SCALE.x0), 0, 1);
+  const fmtR = (v) => v.toFixed(2).replace('.', ',');
 
   /* ---------- primitives de dessin ---------- */
   function segment(ctx, a, b, { color = C.line, width = 2.5, dash = null } = {}) {
@@ -382,6 +405,83 @@
         const o = { color: C.guide, width: 1.5, dash: [6, 6] };
         segment(ctx, s.A, D, o);
         segment(ctx, s.C, D, o);
+      },
+    }),
+
+    pointGame({
+      id: 'correlation',
+      name: 'La corrélation',
+      blurb: 'Estimez le coefficient de corrélation d’un nuage de points.',
+      instruction: 'Cliquez sur l’échelle pour estimer la corrélation r du nuage.',
+      unit: 'r',
+      tol: 0.3,
+      noLoupe: true, // l'échelle se lit déjà au centième, la loupe masquerait le nuage
+      icon: ICON('<path d="M4 4v24h24"/><circle cx="10" cy="22" r="1.4" fill="currentColor"/><circle cx="14" cy="17" r="1.4" fill="currentColor"/><circle cx="17" cy="19" r="1.4" fill="currentColor"/><circle cx="20" cy="12" r="1.4" fill="currentColor"/><circle cx="25" cy="9" r="1.4" fill="currentColor"/>'),
+      make() {
+        for (;;) {
+          const rho = rand(0, 1);
+          const n = Math.round(rand(60, 140));
+          const xs = [], ys = [];
+          for (let i = 0; i < n; i++) {
+            const x = gauss();
+            xs.push(x);
+            ys.push(rho * x + Math.sqrt(1 - rho * rho) * gauss());
+          }
+          const r = pearson(xs, ys);
+          if (!(r >= 0 && r <= 1)) continue;
+          const [x0, x1] = [Math.min(...xs), Math.max(...xs)];
+          const [y0, y1] = [Math.min(...ys), Math.max(...ys)];
+          const pad = 0.06;
+          const pts = xs.map((x, i) => [
+            Math.round((PLOT.x + PLOT.w * (pad + (1 - 2 * pad) * (x - x0) / (x1 - x0))) * 10) / 10,
+            Math.round((PLOT.y + PLOT.h * (1 - pad - (1 - 2 * pad) * (ys[i] - y0) / (y1 - y0))) * 10) / 10,
+          ]);
+          return { pts, r };
+        }
+      },
+      project: (s, p) => pt(scaleX(scaleValue(p)), SCALE.y),
+      truth: (s) => pt(scaleX(s.r), SCALE.y),
+      error: (s, p) => Math.abs(scaleValue(p) - s.r),
+      ideal: (s, p, n) => pt(scaleX(clamp(s.r + n.du, 0, 1)), SCALE.y),
+      aimLabel: (s, p) => `r = ${fmtR(scaleValue(p))}`,
+      draw(ctx, s) {
+        // axes du nuage
+        segment(ctx, pt(PLOT.x, PLOT.y), pt(PLOT.x, PLOT.y + PLOT.h), { color: C.soft, width: 1.5 });
+        segment(ctx, pt(PLOT.x, PLOT.y + PLOT.h), pt(PLOT.x + PLOT.w, PLOT.y + PLOT.h), { color: C.soft, width: 1.5 });
+        for (const [x, y] of s.pts) dot(ctx, pt(x, y), 3.4, C.line);
+
+        // échelle de 0 à 1
+        segment(ctx, pt(SCALE.x0, SCALE.y), pt(SCALE.x1, SCALE.y), { color: C.line, width: 2 });
+        ctx.save();
+        ctx.font = '400 15px "Atkinson Hyperlegible", system-ui, sans-serif';
+        ctx.fillStyle = C.soft;
+        ctx.textAlign = 'center';
+        for (let i = 0; i <= 10; i++) {
+          const x = scaleX(i / 10);
+          const major = i % 5 === 0;
+          segment(ctx, pt(x, SCALE.y - (major ? 12 : 7)), pt(x, SCALE.y + (major ? 12 : 7)), { color: major ? C.line : C.soft, width: major ? 2 : 1.5 });
+          ctx.fillText(i === 0 ? '0' : i === 10 ? '1' : `0,${i}`, x, SCALE.y + 34);
+        }
+        ctx.restore();
+      },
+      guides(ctx, s) {
+        // droite de régression (en pixels) sur la largeur du nuage
+        const xs = s.pts.map((q) => q[0]), ys = s.pts.map((q) => q[1]);
+        const n = xs.length;
+        const mx = xs.reduce((a, b) => a + b, 0) / n, my = ys.reduce((a, b) => a + b, 0) / n;
+        let sxy = 0, sxx = 0;
+        for (let i = 0; i < n; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; }
+        const k = sxy / sxx;
+        const at = (x) => pt(x, clamp(my + k * (x - mx), PLOT.y, PLOT.y + PLOT.h));
+        segment(ctx, at(PLOT.x), at(PLOT.x + PLOT.w), { color: C.guide, width: 2, dash: [8, 6] });
+
+        const t = pt(scaleX(s.r), SCALE.y);
+        ctx.save();
+        ctx.font = '700 16px "Atkinson Hyperlegible", system-ui, sans-serif';
+        ctx.fillStyle = C.truth;
+        ctx.textAlign = 'center';
+        ctx.fillText(`r = ${fmtR(s.r)}`, clamp(t.x, SCALE.x0 + 30, SCALE.x1 - 30), SCALE.y + 64);
+        ctx.restore();
       },
     }),
   ];

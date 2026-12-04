@@ -66,7 +66,9 @@
       subtle: 'Près de la cible, le viseur glisse vers elle avec un petit écart naturel. Scores de 80 à 93 environ.',
       strong: 'Le viseur se cale presque pile sur la réponse. Scores de 94 à 100 environ, avec un 100 une fois sur deux.',
     };
-    const fmt = (n, u) => `${n.toFixed(1).replace('.', ',')}${u === '°' ? '°' : ' px'}`;
+    const fmt = (n, u) => u === 'r'
+      ? n.toFixed(2).replace('.', ',')
+      : `${n.toFixed(1).replace('.', ',')}${u === '°' ? '°' : ' px'}`;
 
     let lastSeen = 0;
     const game = () => window.opener && !window.opener.closed ? window.opener : null;
@@ -90,7 +92,9 @@
         G.dot(ctx, d.last.p, 8, G.C.user);
         status.innerHTML = `${head}&nbsp;: écart <b>${fmt(d.last.err, g.unit)}</b>, ${d.last.score} points.`;
       } else {
-        const where = g.unit === '°' ? 'sur la droite pointillée' : 'sur le point rouge';
+        const where = g.unit === 'r'
+          ? `<b>r = ${fmt(d.scene.r, 'r')}</b>`
+          : g.unit === '°' ? 'sur la droite pointillée' : 'sur le point rouge';
         status.innerHTML = `${head}&nbsp;: visez ${where}.`;
       }
     }

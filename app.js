@@ -5,9 +5,12 @@
   const { rand, pt, lerp, dist, clamp, toRad, TAU } = G.util;
   const $ = (s) => document.querySelector(s);
 
-  // Parcours : une manche par épreuve, soit 8 mini-jeux. Entraînement : 3 manches sur une épreuve.
+  // Parcours : une manche par épreuve, nombre et choix des épreuves réglables.
+  // Entraînement : 3 manches sur une seule épreuve.
   const RUN_ROUNDS = 1;
   const PRACTICE_ROUNDS = 3;
+  const COUNT_MIN = 1;
+  const COUNT_MAX = 30;
   const rounds = () => (state.mode === 'run' ? RUN_ROUNDS : PRACTICE_ROUNDS);
   const MAGNET_R = 70;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -27,7 +30,7 @@
     phase: 'idle',       // 'aim' | 'reveal' | 'idle'
     pointer: null,
     shown: null,
-    scores: {},          // id -> [scores]
+    log: [],             // [{ id, score }] dans l'ordre joué
     last: null,
     loupeT: 1,
     assist: 'off',       // 'off' | 'subtle' | 'strong'
@@ -41,11 +44,50 @@
     write(o) { try { localStorage.setItem('jao.best', JSON.stringify(o)); } catch { /* stockage indisponible */ } },
   };
   let best = store.read();
+  if (!best.runs) best.runs = {};
 
-  const fmt = (n, unit) => `${n.toFixed(1).replace('.', ',')}${unit === '°' ? '°' : ' px'}`;
+  /* ---------- réglages du parcours ---------- */
+  const ALL_IDS = G.games.map((g) => g.id);
+  function readSettings() {
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem('jao.settings') || '{}'); } catch { /* réglages illisibles */ }
+    const ids = Array.isArray(s.ids) ? ALL_IDS.filter((id) => s.ids.includes(id)) : ALL_IDS.slice();
+    const count = Number.isInteger(s.count) ? clamp(s.count, COUNT_MIN, COUNT_MAX) : ALL_IDS.length;
+    return { ids: ids.length ? ids : ALL_IDS.slice(), count };
+  }
+  let settings = readSettings();
+  function saveSettings() {
+    try { localStorage.setItem('jao.settings', JSON.stringify(settings)); } catch { /* stockage indisponible */ }
+  }
+  // Un record ne se compare qu'à une partie jouée avec les mêmes réglages.
+  const runKey = () => `${settings.ids.join(',')}:${settings.count}`;
+
+  const shuffle = (a) => {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  };
+  // Ordre tiré au hasard ; au-delà du nombre de jeux cochés, on refait un tour
+  // complet avant de répéter, sans jamais enchaîner deux fois le même jeu.
+  function buildQueue() {
+    const out = [];
+    while (out.length < settings.count) {
+      const bag = shuffle(settings.ids.slice());
+      if (bag.length > 1 && bag[0] === out[out.length - 1]) bag.push(bag.shift());
+      out.push(...bag);
+    }
+    return out.slice(0, settings.count);
+  }
+
+  const fmt = (n, unit) => unit === 'r'
+    ? n.toFixed(2).replace('.', ',')
+    : `${n.toFixed(1).replace('.', ',')}${unit === '°' ? '°' : ' px'}`;
   // Zone parfaite : à ±3 px (ou ±1° pour les épreuves d'angle) on marque 100,
   // puis le score décroît linéairement jusqu'à 0 à la tolérance de l'épreuve.
-  const GRACE = { px: 3, '°': 1 };
+  // ±0,02 sur r : même exigence relative que 3 px sur les épreuves de géométrie.
+  const GRACE = { px: 3, '°': 1, r: 0.02 };
   const graceOf = (game) => GRACE[game.unit];
   const scoreOf = (game, err) => {
     const g = graceOf(game);
@@ -79,18 +121,75 @@
         </button>`;
       ul.appendChild(li);
     }
-    $('#home-record').innerHTML = best.run != null
-      ? `Votre record sur le parcours&nbsp;: <strong>${best.run}/100</strong>`
-      : `${G.games.length * RUN_ROUNDS} mini-jeux, environ une minute.`;
+    renderSetup();
   }
+
+  function duration(n) {
+    const min = Math.round((n * 7) / 60);
+    return min < 1 ? 'moins d’une minute' : `environ ${min} minute${min > 1 ? 's' : ''}`;
+  }
+
+  function renderSetup() {
+    const n = settings.count;
+    const k = settings.ids.length;
+    const rec = best.runs[runKey()];
+    $('#count').textContent = n;
+    $('[data-step="-1"]').disabled = n <= COUNT_MIN;
+    $('[data-step="1"]').disabled = n >= COUNT_MAX;
+    $('#home-record').innerHTML = `${n} mini-jeu${n > 1 ? 'x' : ''}, ${duration(n)}.`
+      + (rec != null ? ` Record avec ces réglages&nbsp;: <strong>${rec}/100</strong>` : '');
+    $('#setup-summary').textContent = k === ALL_IDS.length
+      ? `${n} épreuve${n > 1 ? 's' : ''}, tous les jeux`
+      : `${n} épreuve${n > 1 ? 's' : ''}, ${k} jeu${k > 1 ? 'x' : ''} sur ${ALL_IDS.length}`;
+
+    const chips = $('#chips');
+    if (!chips.children.length) {
+      chips.innerHTML = G.games.map((g) => `
+        <label class="chip">
+          <input type="checkbox" value="${g.id}">
+          <span class="chip-icon">${g.icon}</span>
+          <span>${g.name}</span>
+        </label>`).join('');
+    }
+    for (const box of chips.querySelectorAll('input')) {
+      box.checked = settings.ids.includes(box.value);
+      // On garde toujours au moins un jeu coché.
+      box.disabled = box.checked && k === 1;
+    }
+
+    let note = 'L’ordre est tiré au hasard à chaque partie.';
+    if (n > k) note = `Avec ${n} épreuves pour ${k} jeu${k > 1 ? 'x' : ''} coché${k > 1 ? 's' : ''}, certains reviendront plusieurs fois. ${note}`;
+    else if (n < k) note = `${n} jeu${n > 1 ? 'x' : ''} tiré${n > 1 ? 's' : ''} au hasard parmi les ${k} cochés à chaque partie.`;
+    $('#setup-note').textContent = note;
+  }
+
+  $('#chips').addEventListener('change', (e) => {
+    const box = e.target;
+    if (!(box instanceof HTMLInputElement)) return;
+    const set = new Set(settings.ids);
+    if (box.checked) set.add(box.value); else set.delete(box.value);
+    if (!set.size) { box.checked = true; return; }
+    settings.ids = ALL_IDS.filter((id) => set.has(id));
+    saveSettings();
+    renderSetup();
+  });
+  $('#setup').addEventListener('click', (e) => {
+    const step = e.target.closest('[data-step]');
+    const pick = e.target.closest('[data-pick]');
+    if (step) settings.count = clamp(settings.count + Number(step.dataset.step), COUNT_MIN, COUNT_MAX);
+    else if (pick && pick.dataset.pick === 'all') settings.ids = ALL_IDS.slice();
+    else if (pick && pick.dataset.pick === 'match') settings.count = settings.ids.length;
+    else return;
+    saveSettings();
+    renderSetup();
+  });
 
   /* ---------- déroulé ---------- */
   function start(mode, id) {
     state.mode = mode;
-    state.queue = mode === 'run' ? G.games.map((g) => g.id) : [id];
+    state.queue = mode === 'run' ? buildQueue() : [id];
     state.gi = 0;
-    state.scores = {};
-    for (const gid of state.queue) state.scores[gid] = [];
+    state.log = [];
     show('play');
     startRound(0);
     canvas.focus({ preventScroll: true });
@@ -124,7 +223,7 @@
     const err = game.error(s, p);
     const score = scoreOf(game, err);
     state.last = { p, err, score, truth: game.truthPoint(s, p) };
-    state.scores[game.id].push(score);
+    state.log.push({ id: game.id, score });
     state.phase = 'reveal';
     canvas.classList.add('reveal');
 
@@ -157,23 +256,33 @@
   }
 
   function finish() {
-    const rows = state.queue.map((id) => ({ g: G.byId[id], list: state.scores[id], mean: avg(state.scores[id]) }));
+    // Une ligne par jeu, dans l'ordre de première apparition, avec tous ses scores.
+    const byId = new Map();
+    for (const { id, score } of state.log) {
+      if (!byId.has(id)) byId.set(id, []);
+      byId.get(id).push(score);
+    }
+    const rows = [...byId].map(([id, list]) => ({ g: G.byId[id], list, mean: avg(list) }));
     for (const r of rows) best[r.g.id] = Math.max(best[r.g.id] ?? 0, r.mean);
-    const total = avg(rows.map((r) => r.mean));
+    const total = avg(state.log.map((e) => e.score));
     let isRecord = false;
+    let prev = null;
     if (state.mode === 'run') {
-      isRecord = best.run == null || total > best.run;
-      best.run = Math.max(best.run ?? 0, total);
+      const key = runKey();
+      prev = best.runs[key];
+      isRecord = prev == null || total > prev;
+      best.runs[key] = Math.max(prev ?? 0, total);
     }
     store.write(best);
 
     $('#r-score').textContent = total;
     $('#r-title').textContent = rank(total);
     $('#r-sub').textContent = state.mode === 'run'
-      ? (isRecord ? 'Nouveau record personnel sur le parcours.' : `Votre record reste à ${best.run}/100.`)
+      ? (isRecord ? 'Nouveau record personnel avec ces réglages.' : `Votre record avec ces réglages reste à ${prev}/100.`)
       : `Épreuve « ${rows[0].g.name} », ${PRACTICE_ROUNDS} manches.`;
-    $('.result-table').classList.toggle('single-round', rounds() === 1);
-    $('.result-table th:nth-child(3)').textContent = rounds() === 1 ? 'Score' : 'Moyenne';
+    const oneEach = rows.every((r) => r.list.length === 1);
+    $('.result-table').classList.toggle('single-round', oneEach);
+    $('.result-table th:nth-child(3)').textContent = oneEach ? 'Score' : 'Moyenne';
     $('#r-rows').innerHTML = rows.map((r) => `
       <tr>
         <td>${r.g.name}</td>
@@ -199,16 +308,15 @@
       ? `Épreuve ${state.gi + 1} sur ${state.queue.length}`
       : 'Entraînement';
     $('#g-name').textContent = game.name;
-    // En parcours, les repères suivent les 8 épreuves et le score est la moyenne en cours.
-    const list = state.mode === 'run'
-      ? state.queue.flatMap((id) => state.scores[id])
-      : state.scores[game.id];
+    // En parcours, les repères suivent les épreuves et le score est la moyenne en cours.
+    const list = state.log.map((e) => e.score);
     const total = state.mode === 'run' ? state.queue.length : PRACTICE_ROUNDS;
     const pos = state.mode === 'run' ? state.gi : state.round;
     const word = state.mode === 'run' ? 'Épreuve' : 'Manche';
     $('#g-score').textContent = list.length ? avg(list) : '–';
     $('#g-pips').setAttribute('aria-label', state.mode === 'run' ? 'Épreuves' : 'Manches');
-    $('#g-pips').classList.toggle('many', total > 4);
+    $('#g-pips').classList.toggle('many', total > 4 && total <= 12);
+    $('#g-pips').classList.toggle('lots', total > 12);
     $('#g-pips').innerHTML = Array.from({ length: total }, (_, i) => {
       const cls = i < list.length ? 'done' : i === pos ? 'now' : '';
       const label = i < list.length ? `${word} ${i + 1} : ${list[i]} points` : `${word} ${i + 1}`;
@@ -260,6 +368,17 @@
     ctx.stroke();
     ctx.restore();
     G.dot(ctx, p, 1.8, c);
+
+    // Valeur visée, pour les épreuves qui se jouent sur une échelle.
+    const game = current();
+    if (game.aimLabel) {
+      ctx.save();
+      ctx.font = '700 16px "Atkinson Hyperlegible", system-ui, sans-serif';
+      ctx.fillStyle = c;
+      ctx.textAlign = 'center';
+      ctx.fillText(game.aimLabel(state.scene, p), clamp(p.x, 40, G.W - 40), p.y - 26);
+      ctx.restore();
+    }
   }
 
   function reveal(game) {
@@ -270,12 +389,12 @@
     G.dot(ctx, truth, 3.2, G.C.truth);
     G.dot(ctx, p, 5, G.C.user);
 
-    loupe(p, truth);
+    if (!game.noLoupe) loupe(p, truth);
 
     // étiquette d'écart, posée après la loupe pour ne pas y être grossie
     ctx.save();
     ctx.font = '700 16px "Atkinson Hyperlegible", system-ui, sans-serif';
-    const label = fmt(err, game.unit);
+    const label = game.unit === 'r' ? `écart ${fmt(err, game.unit)}` : fmt(err, game.unit);
     const tw = ctx.measureText(label).width;
     const lx = clamp(p.x + 14, 8, G.W - tw - 16);
     const ly = clamp(p.y - 14, 24, G.H - 8);
@@ -374,6 +493,7 @@
   }
 
   canvas.addEventListener('pointermove', (e) => {
+    canvas.classList.remove('kbd');
     if (state.phase !== 'aim') return;
     state.pointer = toLogical(e);
     state.shown = computeShown(state.pointer);
@@ -396,8 +516,12 @@
     commit();
   });
 
+  // Navigation au Tab : la planche doit montrer son focus en arrivant dessus.
+  document.addEventListener('keydown', (e) => { if (e.key === 'Tab') canvas.classList.add('kbd'); });
+
   canvas.addEventListener('keydown', (e) => {
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (arrows[e.key] || e.key === 'Enter' || e.key === ' ') canvas.classList.add('kbd');
     if (arrows[e.key] && state.phase === 'aim') {
       e.preventDefault();
       const k = e.shiftKey ? 10 : 1;
@@ -449,6 +573,7 @@
       dx: Math.cos(th) * m,
       dy: Math.sin(th) * m,
       da: toRad(m) * (Math.random() < 0.5 ? -1 : 1),
+      du: m * (Math.random() < 0.5 ? -1 : 1),
     };
   }
 
