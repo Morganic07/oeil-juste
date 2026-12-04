@@ -8,7 +8,7 @@
      api.finish({ score, text })  fin de l'épreuve (text : HTML du bilan)
      api.instr(html)              consigne sous la planche
      api.hint({ text, grid })     ce que la régie doit afficher
-     api.assist()                 'off' | 'subtle' | 'strong'
+     api.assist()                 'off' | 'on'
 */
 (function (root) {
   'use strict';
@@ -122,19 +122,19 @@
     family: 'mind',
     seconds: 50,
     name: 'Les cases',
-    blurb: 'Une grille de 6 sur 6 s’allume moins d’une seconde. Retrouvez les cases.',
+    blurb: 'Une grille de 11 sur 11 s’allume moins d’une seconde. Retrouvez les cases.',
     instruction: 'Retenez les cases allumées, puis cliquez-les.',
     icon: ICON('<rect x="4" y="4" width="10" height="10" rx="1.5"/><rect x="18" y="4" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="4" y="18" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="18" y="18" width="10" height="10" rx="1.5"/>'),
     start(rootEl, api) {
       const TOP = 10;       // niveaux réussis qui valent 100 points
       const LIVES = 2, MISSES = 3;
       let level = 1, lives = LIVES, done = 0, misses = 0, phase = 'show';
-      let size = 6, targets = new Set(), found = new Set();
+      let size = 11, targets = new Set(), found = new Set();
       let timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-      // Niveau 1 : 6 cases sur 6×6. Une case de plus par niveau ; la grille grandit
-      // tous les 5 niveaux pour que la densité reste jouable.
-      const sizeFor = (l) => Math.min(9, 6 + Math.floor((l - 1) / 5));
+      // Niveau 1 : 6 cases sur 11×11. Une case de plus par niveau ; la grille grandit
+      // d'une ligne et d'une colonne tous les 5 niveaux, jusqu'à 14×14.
+      const sizeFor = (l) => Math.min(14, 11 + Math.floor((l - 1) / 5));
       const tilesFor = (l) => 5 + l;
       // Temps d'affichage : 900 ms, raccourci de 30 ms par niveau, jamais sous 600 ms.
       const showTime = (l) => Math.max(600, 900 - 30 * (l - 1));

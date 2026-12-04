@@ -17,11 +17,21 @@
     #status b { color: var(--marker); }
     fieldset { border: 1px solid var(--rule); border-radius: 6px; margin: 16px 0 0; padding: 12px; }
     legend { padding: 0 6px; color: var(--muted); font-size: 14px; }
-    .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .seg button { min-height: 44px; border-radius: 999px; border: 2px solid var(--rule); background: none; color: var(--chalk); font: 700 15px inherit; font-family: inherit; cursor: pointer; }
-    .seg button[aria-pressed="true"] { background: var(--marker); border-color: var(--marker); color: var(--bg); }
-    .seg button:focus-visible { outline: 3px solid var(--marker); outline-offset: 2px; }
-    #help { margin-top: 10px; }
+    .switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .switch button {
+      min-height: 44px; min-width: 120px; padding: 0 18px; border-radius: 999px;
+      border: 2px solid var(--rule); background: none; color: var(--chalk);
+      font: 700 15px 'Atkinson Hyperlegible', system-ui, sans-serif; cursor: pointer;
+    }
+    .switch button[aria-pressed="true"] { background: var(--marker); border-color: var(--marker); color: var(--bg); }
+    button:focus-visible, input:focus-visible { outline: 3px solid var(--marker); outline-offset: 2px; }
+    .tune { margin-top: 16px; }
+    .tune label { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; }
+    .tune output { font-variant-numeric: tabular-nums; color: var(--marker); }
+    .tune input[type="range"] { width: 100%; margin: 10px 0 4px; accent-color: var(--marker); height: 28px; cursor: pointer; }
+    .scale { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+    .tune p { margin-top: 6px; }
+    .off .tune { opacity: .45; }
     ul { margin: 14px 0 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
     kbd { font: inherit; color: var(--chalk); border: 1px solid var(--rule); border-radius: 4px; padding: 0 5px; }
     #lost { margin-top: 12px; color: var(--truth); }
@@ -34,14 +44,26 @@
   <canvas id="map" width="900" height="600" aria-label="Réponse de la manche en cours"></canvas>
   <p id="status">En attente d’une manche.</p>
 
-  <fieldset>
+  <fieldset id="magnet" class="off">
     <legend>Aimant de visée</legend>
-    <div class="seg" role="group" aria-label="Aimant de visée">
-      <button type="button" data-mode="off" aria-pressed="true">Coupé</button>
-      <button type="button" data-mode="subtle" aria-pressed="false">Discret</button>
-      <button type="button" data-mode="strong" aria-pressed="false">Fort</button>
+    <div class="switch">
+      <span id="state-label">Coupé&nbsp;: vous visez seul.</span>
+      <button type="button" id="toggle" aria-pressed="false">Activer</button>
     </div>
-    <p id="help" class="muted"></p>
+
+    <div class="tune">
+      <label for="force">Précision visée <output id="force-out" for="force"></output></label>
+      <input type="range" id="force" min="0" max="100" step="1">
+      <div class="scale"><span>Joueur moyen</span><span>Quasi parfait</span></div>
+      <p class="muted" id="force-help"></p>
+    </div>
+
+    <div class="tune">
+      <label for="range">Portée de l’aimant <output id="range-out" for="range"></output></label>
+      <input type="range" id="range" min="20" max="150" step="5">
+      <div class="scale"><span>Courte</span><span>Longue</span></div>
+      <p class="muted">Plus la portée est courte, plus il faut viser près de la bonne réponse avant que le viseur glisse&nbsp;: le mouvement se voit moins à l’écran.</p>
+    </div>
   </fieldset>
 
   <ul>
@@ -60,13 +82,41 @@
     const map = document.getElementById('map');
     const ctx = map.getContext('2d');
     const status = document.getElementById('status');
-    const help = document.getElementById('help');
     const lost = document.getElementById('lost');
-    const HELP = {
-      off: 'Vous visez seul. La carte ci-dessus montre quand même la réponse.',
-      subtle: 'Près de la cible, le viseur glisse vers elle avec un petit écart naturel. Scores de 80 à 93 environ.',
-      strong: 'Le viseur se cale presque pile sur la réponse. Scores de 94 à 100 environ, avec un 100 une fois sur deux.',
-    };
+    const magnet = document.getElementById('magnet');
+    const toggle = document.getElementById('toggle');
+    const stateLabel = document.getElementById('state-label');
+    const force = document.getElementById('force');
+    const range = document.getElementById('range');
+    const forceOut = document.getElementById('force-out');
+    const rangeOut = document.getElementById('range-out');
+    const forceHelp = document.getElementById('force-help');
+    let assist = 'off';
+    let lastTune = 0;
+
+    // Même formule que le jeu (app.js, targetFrac et JITTER) : écart visé ± 0,05.
+    function expected(f) {
+      const e = 0.4 * (1 - f / 100), j = 0.05;
+      const lo = Math.round(100 * (1 - (e + j)));
+      const hi = Math.min(100, Math.round(100 * (1 - Math.max(0, e - j))));
+      const perfect = e < j ? Math.round(((j - e) / (2 * j)) * 100) : 0;
+      return { lo, hi, perfect };
+    }
+    function paintTune() {
+      const f = Number(force.value), r = Number(range.value);
+      const { lo, hi, perfect } = expected(f);
+      forceOut.textContent = f;
+      rangeOut.textContent = `${r} px`;
+      forceHelp.textContent = `Scores obtenus sur les épreuves de coup d’œil : environ ${lo} à ${hi}`
+        + (perfect ? `, dont un 100 dans ${perfect} % des cas.` : ', jamais de 100.');
+    }
+    function paintAssist() {
+      const on = assist !== 'off';
+      toggle.setAttribute('aria-pressed', String(on));
+      toggle.textContent = on ? 'Couper' : 'Activer';
+      stateLabel.innerHTML = on ? '<b>Actif</b>&nbsp;: le viseur glisse vers la réponse.' : 'Coupé&nbsp;: vous visez seul.';
+      magnet.classList.toggle('off', !on);
+    }
     const fmt = (n, u) => u === 'r'
       ? n.toFixed(2).replace('.', ',')
       : `${n.toFixed(1).replace('.', ',')}${u === '°' ? '°' : ' px'}`;
@@ -131,24 +181,31 @@
       }
     }
 
-    function setButtons(mode) {
-      for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
-      help.textContent = HELP[mode] || '';
-    }
-
     window.addEventListener('message', (e) => {
       const d = e.data;
       if (!d || d.app !== 'jao' || d.type !== 'state') return;
       lastSeen = Date.now();
       lost.hidden = true;
-      setButtons(d.assist);
+      assist = d.assist;
+      paintAssist();
+      // Le jeu fait foi pour les réglages, sauf juste après un réglage local : un message
+      // parti avant ce réglage remettrait sinon le curseur à son ancienne valeur.
+      if (Date.now() - lastTune > 600) {
+        if (Number.isFinite(d.force)) force.value = d.force;
+        if (Number.isFinite(d.range)) range.value = d.range;
+      }
+      paintTune();
       draw(d);
     });
 
-    document.querySelector('.seg').addEventListener('click', (e) => {
-      const b = e.target.closest('[data-mode]');
-      if (b) send({ type: 'assist', mode: b.dataset.mode });
-    });
+    toggle.addEventListener('click', () => send({ type: 'assist', mode: assist === 'off' ? 'on' : 'off' }));
+    for (const input of [force, range]) {
+      input.addEventListener('input', () => {
+        lastTune = Date.now();
+        paintTune();
+        send({ type: 'tune', force: Number(force.value), range: Number(range.value) });
+      });
+    }
 
     // Se signale au jeu, et se re-signale si le jeu a été rechargé.
     send({ type: 'hello' });
@@ -157,7 +214,10 @@
       if (Date.now() - lastSeen > 3000) send({ type: 'hello' });
     }, 1500);
 
-    setButtons('off');
+    force.value = 70;
+    range.value = 70;
+    paintTune();
+    paintAssist();
     G.background(ctx);
   })();
   </script>

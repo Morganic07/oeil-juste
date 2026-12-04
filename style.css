@@ -310,12 +310,12 @@ main { padding: 0 clamp(var(--s4), 4vw, var(--s7)) var(--s8); max-width: 1240px;
 
 .vm-grid {
   --n: 3;
-  display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 6px;
+  display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 4px;
   /* ~56 px par case : la grille grandit avec le niveau, dans la limite de la planche */
-  width: min(calc(var(--n) * 56px), 100%, 60vh); aspect-ratio: 1;
+  width: min(calc(var(--n) * 56px), 100%, 62vh); aspect-ratio: 1;
 }
 .vm-cell {
-  border: 0; border-radius: 6px; cursor: pointer;
+  border: 0; border-radius: 4px; cursor: pointer;
   background: rgba(234, 241, 247, 0.1);
   transition: background-color .15s var(--ease);
 }

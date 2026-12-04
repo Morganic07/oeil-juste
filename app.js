@@ -14,7 +14,6 @@
   // Les épreuves de mémoire et de réflexes enchaînent déjà plusieurs essais : une seule manche.
   const rounds = () => (state.mode === 'run' ? RUN_ROUNDS : (current()?.practiceRounds ?? PRACTICE_ROUNDS));
   const isTask = (g) => g && g.kind === 'task';
-  const MAGNET_R = 70;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   const screens = { home: $('#home'), play: $('#play'), results: $('#results') };
@@ -35,8 +34,7 @@
     log: [],             // [{ id, score }] dans l'ordre joué
     last: null,
     loupeT: 1,
-    assist: 'off',       // 'off' | 'subtle' | 'strong'
-    assistPref: 'subtle',
+    assist: 'off',       // 'off' | 'on'
     noise: null,
   };
 
@@ -562,11 +560,12 @@
     const s = state.scene;
     let q = game.project ? game.project(s, p) : p;
     if (state.assist !== 'off' && state.noise) {
-      let ideal = game.ideal(s, q, state.noise);
+      let ideal = game.ideal(s, q, noiseFor(game, state.noise));
       if (game.project) ideal = game.project(s, ideal);
       const d = dist(q, ideal);
-      const inner = MAGNET_R * 0.35;
-      let w = d <= inner ? 1 : d >= MAGNET_R ? 0 : 1 - (d - inner) / (MAGNET_R - inner);
+      const R = tune.range;
+      const inner = R * 0.35;
+      let w = d <= inner ? 1 : d >= R ? 0 : 1 - (d - inner) / (R - inner);
       w = w * w * (3 - 2 * w);
       q = lerp(q, ideal, w);
     }
@@ -641,34 +640,64 @@
      Tapez « oeil » au clavier : active / coupe l'aimant de visée.
      Tapez « regie » : ouvre la fenêtre de régie (à garder hors capture).
      ====================================================================== */
-  function makeNoise(game) {
-    // L'écart visé est exprimé hors zone parfaite, pour que les scores restent crédibles :
-    // « Discret » ne touche jamais 100, « Fort » le touche environ une fois sur deux.
+  /* Réglages de l'aimant, pilotés depuis la régie et conservés d'une session à l'autre.
+     force : 0 à 100, le niveau de score visé (0 ≈ 60 points, 100 ≈ 95 à 100).
+     range : portée en unités de planche ; le viseur ne glisse qu'à cette distance de sa cible. */
+  const TUNE_KEY = 'jao.tune';
+  const tune = (() => {
+    let t = {};
+    try { t = JSON.parse(localStorage.getItem(TUNE_KEY) || '{}'); } catch { /* réglage illisible */ }
+    return {
+      force: Number.isFinite(t.force) ? clamp(t.force, 0, 100) : 70,
+      range: Number.isFinite(t.range) ? clamp(t.range, 20, 150) : 70,
+    };
+  })();
+  const saveTune = () => { try { localStorage.setItem(TUNE_KEY, JSON.stringify(tune)); } catch { /* stockage indisponible */ } };
+
+  // Écart visé, en fraction de la plage notée au-delà de la zone parfaite.
+  const JITTER = 0.05;
+  const targetFrac = () => 0.4 * (1 - tune.force / 100);
+
+  // Le tirage aléatoire est fait une fois par manche ; la force ne fait que le mettre
+  // à l'échelle. Bouger le curseur déplace donc le viseur en douceur, sans sauts.
+  function makeNoise() {
+    return { j: rand(-1, 1), th: rand(0, TAU), s: Math.random() < 0.5 ? -1 : 1 };
+  }
+  function noiseFor(game, seed) {
     const g = graceOf(game);
     const span = game.tol - g;
-    const m = state.assist === 'strong'
-      ? rand(g * 0.5, g + 0.06 * span)
-      : g + rand(0.07, 0.2) * span;
-    const th = rand(0, TAU);
+    const frac = targetFrac() + seed.j * JITTER;
+    // Sous la zone parfaite, l'écart reste réel mais rapporte 100 : à pleine force, environ un coup sur deux.
+    const m = frac >= 0 ? g + frac * span : g * (1 + frac / JITTER) * 0.9 + g * 0.1;
     return {
-      dx: Math.cos(th) * m,
-      dy: Math.sin(th) * m,
-      da: toRad(m) * (Math.random() < 0.5 ? -1 : 1),
-      du: m * (Math.random() < 0.5 ? -1 : 1),
+      dx: Math.cos(seed.th) * m,
+      dy: Math.sin(seed.th) * m,
+      da: toRad(m) * seed.s,
+      du: m * seed.s,
     };
   }
 
   function setAssist(mode) {
-    if (!['off', 'subtle', 'strong'].includes(mode)) return;
+    if (!['off', 'on'].includes(mode)) return;
     state.assist = mode;
-    if (mode !== 'off') state.assistPref = mode;
     document.body.classList.toggle('hc', mode !== 'off');
-    if (state.phase === 'aim' && current()) {
-      state.noise = makeNoise(current());
-      if (state.pointer) state.shown = computeShown(state.pointer);
-      render();
-    }
+    refreshAim();
     sync();
+  }
+
+  function setTune(t) {
+    if (Number.isFinite(t.force)) tune.force = clamp(t.force, 0, 100);
+    if (Number.isFinite(t.range)) tune.range = clamp(t.range, 20, 150);
+    saveTune();
+    refreshAim();
+    sync();
+  }
+
+  function refreshAim() {
+    if (state.phase !== 'aim' || !current() || isTask(current())) return;
+    if (!state.noise) state.noise = makeNoise();
+    if (state.pointer) state.shown = computeShown(state.pointer);
+    render();
   }
 
   let regie = null;
@@ -685,6 +714,8 @@
         app: 'jao',
         type: 'state',
         assist: state.assist,
+        force: tune.force,
+        range: tune.range,
         phase: state.phase,
         gameId: game ? game.id : null,
         gameName: game ? game.name : null,
@@ -702,13 +733,14 @@
     if (!d || d.app !== 'jao') return;
     if (d.type === 'hello') { regie = e.source; sync(); }
     else if (d.type === 'assist') setAssist(d.mode);
+    else if (d.type === 'tune') setTune(d);
   });
 
   let typed = '';
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
     typed = (typed + e.key.toLowerCase()).slice(-10);
-    if (typed.endsWith('oeil')) { typed = ''; setAssist(state.assist === 'off' ? state.assistPref : 'off'); }
+    if (typed.endsWith('oeil')) { typed = ''; setAssist(state.assist === 'off' ? 'on' : 'off'); }
     else if (typed.endsWith('regie')) { typed = ''; openRegie(); }
   });
 
