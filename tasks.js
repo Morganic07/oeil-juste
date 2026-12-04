@@ -122,22 +122,26 @@
     family: 'mind',
     seconds: 50,
     name: 'Les cases',
-    blurb: 'Une grille de 11 sur 11 s’allume moins d’une seconde. Retrouvez les cases.',
+    blurb: 'Une grille qui grandit à chaque niveau s’allume moins d’une seconde. Retrouvez les cases.',
     instruction: 'Retenez les cases allumées, puis cliquez-les.',
     icon: ICON('<rect x="4" y="4" width="10" height="10" rx="1.5"/><rect x="18" y="4" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="4" y="18" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="18" y="18" width="10" height="10" rx="1.5"/>'),
     start(rootEl, api) {
-      const TOP = 10;       // niveaux réussis qui valent 100 points
+      const TOP = 7;        // niveaux réussis qui valent 100 points (la grille 12×12 comprise)
       const LIVES = 2, MISSES = 3;
+      const MAX_SIZE = 12;
       let level = 1, lives = LIVES, done = 0, misses = 0, phase = 'show';
-      let size = 11, targets = new Set(), found = new Set();
+      let size = 6, targets = new Set(), found = new Set();
       let timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-      // Niveau 1 : 6 cases sur 11×11. Une case de plus par niveau ; la grille grandit
-      // d'une ligne et d'une colonne tous les 5 niveaux, jusqu'à 14×14.
-      const sizeFor = (l) => Math.min(14, 11 + Math.floor((l - 1) / 5));
-      const tilesFor = (l) => 5 + l;
-      // Temps d'affichage : 900 ms, raccourci de 30 ms par niveau, jamais sous 600 ms.
-      const showTime = (l) => Math.max(600, 900 - 30 * (l - 1));
+      // La grille gagne une ligne et une colonne à chaque niveau : 6×6, 7×7… jusqu'à 12×12.
+      const sizeFor = (l) => Math.min(MAX_SIZE, 5 + l);
+      // Le nombre de cases suit la surface, pour que la grille ne paraisse jamais vide :
+      // environ 22 % des cases (8 sur 6×6, 14 sur 8×8, 32 sur 12×12). Une fois la grille
+      // à sa taille maximale, la proportion monte de 2 points par niveau, jusqu'à 40 %.
+      const densityFor = (l) => (l <= MAX_SIZE - 5 ? 0.22 : Math.min(0.4, 0.22 + 0.02 * (l - (MAX_SIZE - 5))));
+      const tilesFor = (l) => Math.round(sizeFor(l) ** 2 * densityFor(l));
+      // Temps d'affichage proportionnel au nombre de cases : 0,9 s pour 8 cases, 1,7 s pour 32.
+      const showTime = (l) => Math.min(1800, 600 + 35 * tilesFor(l));
 
       const hint = () => api.hint({ text: `Niveau ${level}`, grid: { n: size, targets: [...targets], found: [...found] } });
 
