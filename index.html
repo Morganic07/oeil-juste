@@ -31,7 +31,7 @@
       <div class="hero">
         <div class="hero-copy">
           <h1 id="home-title">Ni règle, ni compas.<br>Juste votre œil.</h1>
-          <p class="lede">Huit épreuves de géométrie à main levée&nbsp;: trouver un milieu, un centre, un angle droit. Et une de statistiques&nbsp;: deviner la corrélation d’un nuage de points. Chaque clic est mesuré, puis grossi à la loupe.</p>
+          <p class="lede">Neuf épreuves de coup d’œil&nbsp;: trouver un milieu, un centre, un angle droit, deviner une corrélation. Et quatre de réflexes et de mémoire. Chaque réponse est mesurée et notée sur 100.</p>
           <div class="hero-actions">
             <button class="btn btn-primary" type="button" data-action="run">Lancer le parcours</button>
             <p class="record" id="home-record"></p>
@@ -90,7 +90,7 @@
 
       <div class="practice">
         <h2>Ou entraînez-vous sur une seule épreuve</h2>
-        <ul class="tiles" id="tiles"></ul>
+        <div id="tiles"></div>
       </div>
     </section>
 
@@ -109,6 +109,7 @@
 
       <div class="board-wrap">
         <canvas id="board" tabindex="0" aria-describedby="g-instr"></canvas>
+        <div id="stage" class="stage" hidden></div>
         <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
       </div>
 
@@ -141,6 +142,7 @@
   </main>
 
   <script src="games.js"></script>
+  <script src="tasks.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

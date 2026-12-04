@@ -59,6 +59,7 @@ body.hc .brand-glint { opacity: 0; }
   display: inline-flex; align-items: center; justify-content: center;
   min-height: 48px; padding: 0 var(--s5);
   border-radius: 999px; border: 2px solid transparent;
+  white-space: nowrap; flex: none;
   font-weight: 700; font-size: 17px; cursor: pointer;
   transition: background-color .18s var(--ease), border-color .18s var(--ease), transform .12s var(--ease);
 }
@@ -243,6 +244,91 @@ main { padding: 0 clamp(var(--s4), 4vw, var(--s7)) var(--s8); max-width: 1240px;
 .instr .hit { color: var(--marker); font-weight: 700; font-variant-numeric: tabular-nums; }
 .instr .warn { color: var(--truth); }
 .kbd-hint { max-width: var(--board-w); margin: var(--s3) auto 0; font-size: 14px; color: var(--muted); }
+
+/* ---------- épreuves de réflexes et de mémoire (posées sur la planche) ---------- */
+.stage {
+  position: absolute; inset: 0;
+  display: grid; place-items: center;
+  padding: var(--s5);
+  border-radius: 4px;
+  overflow: auto;
+}
+.board-wrap.is-task .stage { background: var(--plate); }
+#play:has(.is-task) .kbd-hint { display: none; }
+@media (max-width: 760px) {
+  /* Sur téléphone, la planche en 3:2 est trop basse pour une grille ou un nombre :
+     la scène prend sa propre hauteur. */
+  .board-wrap.is-task #board { display: none; }
+  .board-wrap.is-task .stage { position: relative; min-height: 440px; }
+}
+.task-center { display: grid; justify-items: center; gap: var(--s4); text-align: center; width: 100%; }
+.task-kicker { color: var(--muted); font-size: 16px; }
+.task-hint { color: var(--muted); font-size: 15px; }
+
+.react-pad {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  display: grid; place-content: center; gap: var(--s3);
+  border: 0; border-radius: 4px; cursor: pointer;
+  background: rgba(10, 32, 56, 0.55); color: var(--chalk);
+  user-select: none; touch-action: manipulation;
+}
+.react-big { font-family: var(--f-display); font-weight: 800; font-size: clamp(36px, 7vw, 72px); letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.react-small { font-size: 18px; color: var(--muted); }
+.react-pad[data-mode="wait"] { background: rgba(10, 32, 56, 0.85); }
+.react-pad[data-mode="go"] { background: var(--marker); color: var(--bg); }
+.react-pad[data-mode="go"] .react-small { color: var(--bg); }
+.react-pad[data-mode="early"] { background: rgba(255, 122, 144, 0.22); }
+.react-pad[data-mode="early"] .react-big { color: var(--truth); }
+.react-pad:focus-visible { outline: 3px solid var(--marker); outline-offset: -6px; }
+
+.num-show {
+  font-family: var(--f-display); font-weight: 800; line-height: 1;
+  font-size: clamp(34px, 6.5vw, 76px); letter-spacing: 0.04em; font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+.num-show.is-ok { color: var(--marker); }
+.num-show mark { background: none; color: var(--truth); text-decoration: underline; text-underline-offset: 6px; }
+.timebar { width: min(320px, 70%); height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; }
+.timebar i { display: block; height: 100%; background: var(--chalk); transform-origin: left; animation: shrink linear forwards; }
+@keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.num-form label { font-size: 18px; color: var(--chalk); }
+.num-input {
+  width: min(420px, 100%); min-height: 64px; padding: 0 var(--s4);
+  border: 2px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--chalk);
+  font-family: var(--f-display); font-weight: 800; font-size: 36px; text-align: center; letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+.num-input:focus { outline: none; border-color: var(--marker); }
+
+.verbal-word {
+  font-family: var(--f-display); font-weight: 800; font-size: clamp(36px, 6vw, 64px); letter-spacing: -0.02em; line-height: 1.1;
+}
+.verbal-word.is-in { animation: word-in .18s var(--ease); }
+@keyframes word-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.verbal-actions { display: flex; gap: var(--s3); flex-wrap: wrap; justify-content: center; }
+.verbal-actions .btn { min-width: 150px; }
+
+.vm-grid {
+  --n: 3;
+  display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 8px;
+  width: min(380px, 100%, 52vh); aspect-ratio: 1;
+}
+.vm-cell {
+  border: 0; border-radius: 6px; cursor: pointer;
+  background: rgba(234, 241, 247, 0.1);
+  transition: background-color .15s var(--ease);
+}
+.vm-cell:disabled { cursor: default; }
+.vm-cell:not(:disabled):hover { background: rgba(234, 241, 247, 0.18); }
+.vm-cell.is-lit { background: var(--chalk); }
+.vm-cell.is-ok { background: var(--marker); }
+.vm-cell.is-bad { background: var(--truth); }
+.vm-cell.is-missed { background: transparent; box-shadow: inset 0 0 0 3px var(--chalk); }
+
+/* ---------- accueil : familles d'épreuves ---------- */
+.tile-group + .tile-group { margin-top: var(--s6); }
+.tile-group h3 { font-size: 18px; font-weight: 600; color: var(--muted); margin-top: var(--s5); }
+.tiles-4 { grid-template-columns: repeat(4, 1fr); }
 
 /* ---------- résultats ---------- */
 #results { padding-top: clamp(var(--s6), 6vw, var(--s8)); max-width: 860px; margin: 0 auto; }

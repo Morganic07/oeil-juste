@@ -11,7 +11,9 @@
   const PRACTICE_ROUNDS = 3;
   const COUNT_MIN = 1;
   const COUNT_MAX = 30;
-  const rounds = () => (state.mode === 'run' ? RUN_ROUNDS : PRACTICE_ROUNDS);
+  // Les épreuves de mémoire et de réflexes enchaînent déjà plusieurs essais : une seule manche.
+  const rounds = () => (state.mode === 'run' ? RUN_ROUNDS : (current()?.practiceRounds ?? PRACTICE_ROUNDS));
+  const isTask = (g) => g && g.kind === 'task';
   const MAGNET_R = 70;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -51,13 +53,20 @@
   function readSettings() {
     let s = {};
     try { s = JSON.parse(localStorage.getItem('jao.settings') || '{}'); } catch { /* réglages illisibles */ }
-    const ids = Array.isArray(s.ids) ? ALL_IDS.filter((id) => s.ids.includes(id)) : ALL_IDS.slice();
+    // Un jeu ajouté depuis le dernier réglage (absent de « known ») est coché d'office.
+    // Les réglages sans « known » datent de la version à 9 jeux, les 9 premiers de la liste.
+    const known = Array.isArray(s.known) ? s.known : (Array.isArray(s.ids) ? ALL_IDS.slice(0, 9) : ALL_IDS);
+    const ids = Array.isArray(s.ids)
+      ? ALL_IDS.filter((id) => s.ids.includes(id) || !known.includes(id))
+      : ALL_IDS.slice();
     const count = Number.isInteger(s.count) ? clamp(s.count, COUNT_MIN, COUNT_MAX) : ALL_IDS.length;
     return { ids: ids.length ? ids : ALL_IDS.slice(), count };
   }
   let settings = readSettings();
   function saveSettings() {
-    try { localStorage.setItem('jao.settings', JSON.stringify(settings)); } catch { /* stockage indisponible */ }
+    try {
+      localStorage.setItem('jao.settings', JSON.stringify({ ...settings, known: ALL_IDS }));
+    } catch { /* stockage indisponible */ }
   }
   // Un record ne se compare qu'à une partie jouée avec les mêmes réglages.
   const runKey = () => `${settings.ids.join(',')}:${settings.count}`;
@@ -103,29 +112,41 @@
     $('#quit').hidden = name !== 'play';
     window.scrollTo(0, 0);
     if (name === 'home') renderHome();
-    if (name !== 'play') { state.phase = 'idle'; sync(); }
+    if (name !== 'play') { stopTask(); state.phase = 'idle'; sync(); }
   }
 
+  const FAMILIES = [
+    { id: 'eye', title: 'Coup d’œil', cls: 'tiles' },
+    { id: 'mind', title: 'Réflexes et mémoire', cls: 'tiles tiles-4' },
+  ];
+
   function renderHome() {
-    const ul = $('#tiles');
-    ul.innerHTML = '';
-    for (const g of G.games) {
-      const li = document.createElement('li');
-      const b = best[g.id];
-      li.innerHTML = `
-        <button class="tile" type="button" data-game="${g.id}">
-          <span class="tile-icon">${g.icon}</span>
-          <span class="tile-name">${g.name}</span>
-          <span class="tile-blurb">${g.blurb}</span>
-          <span class="tile-best">${b != null ? `Record&nbsp;: <b>${b}</b>/100` : 'Pas encore joué'}</span>
-        </button>`;
-      ul.appendChild(li);
-    }
+    const wrap = $('#tiles');
+    wrap.innerHTML = FAMILIES.map((f) => `
+      <section class="tile-group" aria-labelledby="fam-${f.id}">
+        <h3 id="fam-${f.id}">${f.title}</h3>
+        <ul class="${f.cls}">
+          ${G.games.filter((g) => g.family === f.id).map((g) => {
+            const b = best[g.id];
+            return `
+            <li>
+              <button class="tile" type="button" data-game="${g.id}">
+                <span class="tile-icon">${g.icon}</span>
+                <span class="tile-name">${g.name}</span>
+                <span class="tile-blurb">${g.blurb}</span>
+                <span class="tile-best">${b != null ? `Record&nbsp;: <b>${b}</b>/100` : 'Pas encore joué'}</span>
+              </button>
+            </li>`;
+          }).join('')}
+        </ul>
+      </section>`).join('');
     renderSetup();
   }
 
+  // Durée estimée : temps moyen des jeux cochés, multiplié par le nombre d'épreuves.
   function duration(n) {
-    const min = Math.round((n * 7) / 60);
+    const per = settings.ids.reduce((s, id) => s + G.byId[id].seconds, 0) / settings.ids.length;
+    const min = Math.round((n * per) / 60);
     return min < 1 ? 'moins d’une minute' : `environ ${min} minute${min > 1 ? 's' : ''}`;
   }
 
@@ -192,12 +213,76 @@
     state.log = [];
     show('play');
     startRound(0);
-    canvas.focus({ preventScroll: true });
+    if (!isTask(current())) canvas.focus({ preventScroll: true });
+  }
+
+  /* ---------- épreuves de réflexes et de mémoire ---------- */
+  const stage = $('#stage');
+  let task = null;
+
+  function stopTask() {
+    if (task) task.stop();
+    task = null;
+    stage.hidden = true;
+    stage.innerHTML = '';
+    stage.parentElement.classList.remove('is-task');
+    state.taskHint = null;
+  }
+
+  function startTask(game) {
+    state.scene = null;
+    state.noise = null;
+    state.phase = 'task';
+    stage.hidden = false;
+    stage.parentElement.classList.add('is-task');
+    const round = state.round;
+    const gi = state.gi;
+    // Les rappels d'une épreuve déjà quittée ne doivent plus rien toucher.
+    const alive = () => task === ctrl && state.round === round && state.gi === gi;
+    const api = {
+      finish({ score, text }) {
+        if (!alive() || state.phase !== 'task') return;
+        state.log.push({ id: game.id, score });
+        state.phase = 'reveal';
+        showNext();
+        setInstr(`${text} Soit ${score} points. ${verdict(score)}`);
+        updateHud();
+        sync();
+      },
+      instr(html) { if (alive() && state.phase === 'task') setInstr(html); },
+      hint(h) { if (alive()) { state.taskHint = h; sync(); } },
+      assist: () => state.assist,
+    };
+    let ctrl = null;
+    task = ctrl = { stop() {} };
+    const real = game.start(stage, api);
+    ctrl.stop = () => real.stop();
+  }
+
+  function showNext() {
+    const lastRound = state.round === rounds() - 1;
+    const lastGame = state.gi === state.queue.length - 1;
+    const next = $('#next');
+    next.textContent = !lastRound ? 'Manche suivante' : lastGame ? 'Voir le résultat' : 'Épreuve suivante';
+    next.hidden = false;
   }
 
   function startRound(r) {
     const game = current();
+    stopTask();
     state.round = r;
+    state.last = null;
+    canvas.classList.remove('reveal');
+    $('#next').hidden = true;
+    if (isTask(game)) {
+      state.scene = null;
+      updateHud();
+      setInstr(game.instruction);
+      render();
+      startTask(game);
+      sync();
+      return;
+    }
     state.scene = game.make();
     state.phase = 'aim';
     state.last = null;
@@ -226,12 +311,7 @@
     state.log.push({ id: game.id, score });
     state.phase = 'reveal';
     canvas.classList.add('reveal');
-
-    const lastRound = state.round === rounds() - 1;
-    const lastGame = state.gi === state.queue.length - 1;
-    const next = $('#next');
-    next.textContent = !lastRound ? 'Manche suivante' : lastGame ? 'Voir le résultat' : 'Épreuve suivante';
-    next.hidden = false;
+    showNext();
 
     setInstr(`Écart de <span class="hit">${fmt(err, game.unit)}</span>, soit ${score} points. ${verdict(score)}`);
     updateHud();
@@ -279,7 +359,7 @@
     $('#r-title').textContent = rank(total);
     $('#r-sub').textContent = state.mode === 'run'
       ? (isRecord ? 'Nouveau record personnel avec ces réglages.' : `Votre record avec ces réglages reste à ${prev}/100.`)
-      : `Épreuve « ${rows[0].g.name} », ${PRACTICE_ROUNDS} manches.`;
+      : `Épreuve « ${rows[0].g.name} », ${state.log.length} manche${state.log.length > 1 ? 's' : ''}.`;
     const oneEach = rows.every((r) => r.list.length === 1);
     $('.result-table').classList.toggle('single-round', oneEach);
     $('.result-table th:nth-child(3)').textContent = oneEach ? 'Score' : 'Moyenne';
@@ -310,7 +390,7 @@
     $('#g-name').textContent = game.name;
     // En parcours, les repères suivent les épreuves et le score est la moyenne en cours.
     const list = state.log.map((e) => e.score);
-    const total = state.mode === 'run' ? state.queue.length : PRACTICE_ROUNDS;
+    const total = state.mode === 'run' ? state.queue.length : rounds();
     const pos = state.mode === 'run' ? state.gi : state.round;
     const word = state.mode === 'run' ? 'Épreuve' : 'Manche';
     $('#g-score').textContent = list.length ? avg(list) : '–';
@@ -349,7 +429,8 @@
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     G.background(ctx);
     const game = current();
-    if (!game || !state.scene) return;
+    // Les épreuves de réflexes et de mémoire n'ont pas de figure : la planche reste vierge.
+    if (!game || isTask(game) || !state.scene) return;
     game.draw(ctx, state.scene);
     if (state.phase === 'aim' && state.shown) crosshair(state.shown);
     if (state.phase === 'reveal' && state.last) reveal(game);
@@ -610,6 +691,7 @@
         round: state.round + 1,
         rounds: rounds(),
         scene: game ? state.scene : null,
+        task: isTask(game) ? state.taskHint : null,
         last: state.last,
       }, '*');
     } catch { /* fenêtre fermée entre-temps */ }

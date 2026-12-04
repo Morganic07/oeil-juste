@@ -47,6 +47,8 @@
   <ul>
     <li>Tapez <kbd>oeil</kbd> dans le jeu pour activer ou couper l’aimant.</li>
     <li>Tapez <kbd>regie</kbd> dans le jeu pour rouvrir cette fenêtre.</li>
+    <li>Réflexes&nbsp;: avec l’aimant, votre temps est remplacé par un temps crédible (165 à 205 ms en Fort, 205 à 255 ms en Discret). Cliquez quand même dès le jaune.</li>
+    <li>Chiffres, mots, cases&nbsp;: la réponse s’affiche ci-dessus.</li>
     <li>Témoin discret dans le jeu&nbsp;: le reflet blanc de l’œil du logo disparaît quand l’aimant est actif.</li>
   </ul>
   <p id="lost" hidden>Le jeu ne répond pas. Rouvrez la régie depuis le jeu en tapant <kbd>regie</kbd>.</p>
@@ -74,8 +76,39 @@
     const game = () => window.opener && !window.opener.closed ? window.opener : null;
     const send = (msg) => { const w = game(); if (w) w.postMessage(Object.assign({ app: 'jao' }, msg), '*'); };
 
+    // Épreuves de réflexes et de mémoire : la réponse en clair, et la grille à cliquer.
+    function drawTask(d) {
+      const t = d.task || {};
+      if (t.grid) {
+        const { n, targets, found } = t.grid;
+        const side = 520, gap = 10, cell = (side - gap * (n - 1)) / n;
+        const x0 = (G.W - side) / 2, y0 = (G.H - side) / 2;
+        for (let i = 0; i < n * n; i++) {
+          const x = x0 + (i % n) * (cell + gap), y = y0 + Math.floor(i / n) * (cell + gap);
+          ctx.fillStyle = found.includes(i) ? G.C.user : targets.includes(i) ? G.C.truth : 'rgba(234,241,247,.12)';
+          ctx.fillRect(x, y, cell, cell);
+        }
+      } else if (t.text) {
+        ctx.save();
+        ctx.fillStyle = G.C.truth;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        let size = 150;
+        ctx.font = `800 ${size}px "Bricolage Grotesque", system-ui, sans-serif`;
+        while (ctx.measureText(t.text).width > G.W - 80 && size > 40) {
+          size -= 10;
+          ctx.font = `800 ${size}px "Bricolage Grotesque", system-ui, sans-serif`;
+        }
+        ctx.fillText(t.text, G.W / 2, G.H / 2);
+        ctx.restore();
+      }
+      const where = t.grid ? 'cliquez les cases roses' : t.text ? `<b>${t.text}</b>` : 'en cours';
+      status.innerHTML = `${d.gameName}&nbsp;: ${where}.`;
+    }
+
     function draw(d) {
       G.background(ctx);
+      if (d.gameId && d.task !== undefined && d.task !== null) return drawTask(d);
       if (!d.gameId || !d.scene) {
         status.textContent = 'En attente d’une manche.';
         return;
