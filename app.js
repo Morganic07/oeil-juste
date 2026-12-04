@@ -1,0 +1,509 @@
+(() => {
+  'use strict';
+
+  const G = window.JAO;
+  const { rand, pt, lerp, dist, clamp, toRad, TAU } = G.util;
+  const $ = (s) => document.querySelector(s);
+
+  // Parcours : une manche par épreuve, soit 8 mini-jeux. Entraînement : 3 manches sur une épreuve.
+  const RUN_ROUNDS = 1;
+  const PRACTICE_ROUNDS = 3;
+  const rounds = () => (state.mode === 'run' ? RUN_ROUNDS : PRACTICE_ROUNDS);
+  const MAGNET_R = 70;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+
+  const screens = { home: $('#home'), play: $('#play'), results: $('#results') };
+  const canvas = $('#board');
+  const ctx = canvas.getContext('2d');
+  const off = document.createElement('canvas');
+  const offCtx = off.getContext('2d');
+
+  const state = {
+    mode: null,          // 'run' | 'single'
+    queue: [],
+    gi: 0,
+    round: 0,
+    scene: null,
+    phase: 'idle',       // 'aim' | 'reveal' | 'idle'
+    pointer: null,
+    shown: null,
+    scores: {},          // id -> [scores]
+    last: null,
+    loupeT: 1,
+    assist: 'off',       // 'off' | 'subtle' | 'strong'
+    assistPref: 'subtle',
+    noise: null,
+  };
+
+  /* ---------- records ---------- */
+  const store = {
+    read() { try { return JSON.parse(localStorage.getItem('jao.best') || '{}'); } catch { return {}; } },
+    write(o) { try { localStorage.setItem('jao.best', JSON.stringify(o)); } catch { /* stockage indisponible */ } },
+  };
+  let best = store.read();
+
+  const fmt = (n, unit) => `${n.toFixed(1).replace('.', ',')}${unit === '°' ? '°' : ' px'}`;
+  // Zone parfaite : à ±3 px (ou ±1° pour les épreuves d'angle) on marque 100,
+  // puis le score décroît linéairement jusqu'à 0 à la tolérance de l'épreuve.
+  const GRACE = { px: 3, '°': 1 };
+  const graceOf = (game) => GRACE[game.unit];
+  const scoreOf = (game, err) => {
+    const g = graceOf(game);
+    if (err <= g) return 100;
+    return Math.round(100 * Math.max(0, 1 - (err - g) / (game.tol - g)));
+  };
+  const avg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : 0);
+  const current = () => G.byId[state.queue[state.gi]];
+
+  /* ---------- écrans ---------- */
+  function show(name) {
+    for (const [k, el] of Object.entries(screens)) el.hidden = k !== name;
+    $('#quit').hidden = name !== 'play';
+    window.scrollTo(0, 0);
+    if (name === 'home') renderHome();
+    if (name !== 'play') { state.phase = 'idle'; sync(); }
+  }
+
+  function renderHome() {
+    const ul = $('#tiles');
+    ul.innerHTML = '';
+    for (const g of G.games) {
+      const li = document.createElement('li');
+      const b = best[g.id];
+      li.innerHTML = `
+        <button class="tile" type="button" data-game="${g.id}">
+          <span class="tile-icon">${g.icon}</span>
+          <span class="tile-name">${g.name}</span>
+          <span class="tile-blurb">${g.blurb}</span>
+          <span class="tile-best">${b != null ? `Record&nbsp;: <b>${b}</b>/100` : 'Pas encore joué'}</span>
+        </button>`;
+      ul.appendChild(li);
+    }
+    $('#home-record').innerHTML = best.run != null
+      ? `Votre record sur le parcours&nbsp;: <strong>${best.run}/100</strong>`
+      : `${G.games.length * RUN_ROUNDS} mini-jeux, environ une minute.`;
+  }
+
+  /* ---------- déroulé ---------- */
+  function start(mode, id) {
+    state.mode = mode;
+    state.queue = mode === 'run' ? G.games.map((g) => g.id) : [id];
+    state.gi = 0;
+    state.scores = {};
+    for (const gid of state.queue) state.scores[gid] = [];
+    show('play');
+    startRound(0);
+    canvas.focus({ preventScroll: true });
+  }
+
+  function startRound(r) {
+    const game = current();
+    state.round = r;
+    state.scene = game.make();
+    state.phase = 'aim';
+    state.last = null;
+    state.noise = makeNoise(game);
+    state.shown = state.pointer ? computeShown(state.pointer) : null;
+    canvas.classList.remove('reveal');
+    $('#next').hidden = true;
+    updateHud();
+    setInstr(game.instruction);
+    render();
+    sync();
+  }
+
+  function commit() {
+    const game = current();
+    const s = state.scene;
+    if (state.phase !== 'aim' || !state.shown) return;
+    const p = state.shown;
+    if (game.tooClose && game.tooClose(s, p)) {
+      setInstr('<span class="warn">Trop près du sommet.</span> Cliquez plus loin pour indiquer une direction.');
+      return;
+    }
+    const err = game.error(s, p);
+    const score = scoreOf(game, err);
+    state.last = { p, err, score, truth: game.truthPoint(s, p) };
+    state.scores[game.id].push(score);
+    state.phase = 'reveal';
+    canvas.classList.add('reveal');
+
+    const lastRound = state.round === rounds() - 1;
+    const lastGame = state.gi === state.queue.length - 1;
+    const next = $('#next');
+    next.textContent = !lastRound ? 'Manche suivante' : lastGame ? 'Voir le résultat' : 'Épreuve suivante';
+    next.hidden = false;
+
+    setInstr(`Écart de <span class="hit">${fmt(err, game.unit)}</span>, soit ${score} points. ${verdict(score)}`);
+    updateHud();
+    animateLoupe();
+    sync();
+  }
+
+  function verdict(score) {
+    if (score === 100) return 'Dans le mille.';
+    if (score >= 95) return 'Impeccable.';
+    if (score >= 85) return 'Très juste.';
+    if (score >= 70) return 'Bien vu.';
+    if (score >= 45) return 'Presque.';
+    return 'Raté de peu… ou de beaucoup.';
+  }
+
+  function advance() {
+    if (state.phase !== 'reveal') return;
+    if (state.round < rounds() - 1) return startRound(state.round + 1);
+    if (state.gi < state.queue.length - 1) { state.gi += 1; return startRound(0); }
+    finish();
+  }
+
+  function finish() {
+    const rows = state.queue.map((id) => ({ g: G.byId[id], list: state.scores[id], mean: avg(state.scores[id]) }));
+    for (const r of rows) best[r.g.id] = Math.max(best[r.g.id] ?? 0, r.mean);
+    const total = avg(rows.map((r) => r.mean));
+    let isRecord = false;
+    if (state.mode === 'run') {
+      isRecord = best.run == null || total > best.run;
+      best.run = Math.max(best.run ?? 0, total);
+    }
+    store.write(best);
+
+    $('#r-score').textContent = total;
+    $('#r-title').textContent = rank(total);
+    $('#r-sub').textContent = state.mode === 'run'
+      ? (isRecord ? 'Nouveau record personnel sur le parcours.' : `Votre record reste à ${best.run}/100.`)
+      : `Épreuve « ${rows[0].g.name} », ${PRACTICE_ROUNDS} manches.`;
+    $('.result-table').classList.toggle('single-round', rounds() === 1);
+    $('.result-table th:nth-child(3)').textContent = rounds() === 1 ? 'Score' : 'Moyenne';
+    $('#r-rows').innerHTML = rows.map((r) => `
+      <tr>
+        <td>${r.g.name}</td>
+        <td class="rounds">${r.list.map((v) => `<span>${v}</span>`).join('')}</td>
+        <td><div class="bar"><span><i style="width:${r.mean}%"></i></span><b>${r.mean}</b></div></td>
+      </tr>`).join('');
+    $('#again').textContent = state.mode === 'run' ? 'Rejouer le parcours' : 'Rejouer cette épreuve';
+    show('results');
+  }
+
+  function rank(t) {
+    if (t >= 93) return 'Œil de lynx';
+    if (t >= 85) return 'Œil d’horloger';
+    if (t >= 72) return 'Œil de dessinateur';
+    if (t >= 55) return 'Œil honnête';
+    return 'Œil à affûter';
+  }
+
+  /* ---------- HUD ---------- */
+  function updateHud() {
+    const game = current();
+    $('#g-step').textContent = state.mode === 'run'
+      ? `Épreuve ${state.gi + 1} sur ${state.queue.length}`
+      : 'Entraînement';
+    $('#g-name').textContent = game.name;
+    // En parcours, les repères suivent les 8 épreuves et le score est la moyenne en cours.
+    const list = state.mode === 'run'
+      ? state.queue.flatMap((id) => state.scores[id])
+      : state.scores[game.id];
+    const total = state.mode === 'run' ? state.queue.length : PRACTICE_ROUNDS;
+    const pos = state.mode === 'run' ? state.gi : state.round;
+    const word = state.mode === 'run' ? 'Épreuve' : 'Manche';
+    $('#g-score').textContent = list.length ? avg(list) : '–';
+    $('#g-pips').setAttribute('aria-label', state.mode === 'run' ? 'Épreuves' : 'Manches');
+    $('#g-pips').classList.toggle('many', total > 4);
+    $('#g-pips').innerHTML = Array.from({ length: total }, (_, i) => {
+      const cls = i < list.length ? 'done' : i === pos ? 'now' : '';
+      const label = i < list.length ? `${word} ${i + 1} : ${list[i]} points` : `${word} ${i + 1}`;
+      return `<li class="${cls}" aria-label="${label}"></li>`;
+    }).join('');
+  }
+  function setInstr(html) { $('#g-instr').innerHTML = html; }
+
+  /* ---------- rendu ---------- */
+  let scale = 1;
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    if (!r.width) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(r.width * dpr);
+    canvas.height = Math.round(r.height * dpr);
+    scale = canvas.width / G.W;
+    render();
+  }
+  new ResizeObserver(resize).observe(canvas);
+
+  let rafPending = false;
+  function requestRender() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => { rafPending = false; render(); });
+  }
+
+  function render() {
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    G.background(ctx);
+    const game = current();
+    if (!game || !state.scene) return;
+    game.draw(ctx, state.scene);
+    if (state.phase === 'aim' && state.shown) crosshair(state.shown);
+    if (state.phase === 'reveal' && state.last) reveal(game);
+  }
+
+  function crosshair(p) {
+    const c = G.C.user;
+    ctx.save();
+    ctx.strokeStyle = c;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.moveTo(p.x + dx * 5, p.y + dy * 5);
+      ctx.lineTo(p.x + dx * 17, p.y + dy * 17);
+    }
+    ctx.stroke();
+    ctx.restore();
+    G.dot(ctx, p, 1.8, c);
+  }
+
+  function reveal(game) {
+    const { p, truth, err } = state.last;
+    game.guides(ctx, state.scene, p);
+    G.segment(ctx, p, truth, { color: 'rgba(234,241,247,.6)', width: 1 });
+    G.ring(ctx, truth, 9, G.C.truth, 2);
+    G.dot(ctx, truth, 3.2, G.C.truth);
+    G.dot(ctx, p, 5, G.C.user);
+
+    loupe(p, truth);
+
+    // étiquette d'écart, posée après la loupe pour ne pas y être grossie
+    ctx.save();
+    ctx.font = '700 16px "Atkinson Hyperlegible", system-ui, sans-serif';
+    const label = fmt(err, game.unit);
+    const tw = ctx.measureText(label).width;
+    const lx = clamp(p.x + 14, 8, G.W - tw - 16);
+    const ly = clamp(p.y - 14, 24, G.H - 8);
+    ctx.fillStyle = 'rgba(10,32,56,.85)';
+    ctx.fillRect(lx - 6, ly - 17, tw + 12, 24);
+    ctx.fillStyle = G.C.user;
+    ctx.fillText(label, lx, ly);
+    ctx.restore();
+  }
+
+  /* La loupe : copie de la planche, grossie autour de l'écart. */
+  function loupe(p, truth) {
+    const t = state.loupeT;
+    if (t <= 0) return;
+    const R = 92;
+    const mid = lerp(p, truth, 0.5);
+    const d = dist(p, truth);
+    // Au-delà, les deux points ne tiennent plus dans la loupe même à faible grossissement.
+    if (d > 90) return;
+    const Z = clamp((R * 0.72) / (d / 2 + 6), 2, 8);
+    const sr = R / Z;
+
+    let lx = mid.x < G.W / 2 ? mid.x + 190 : mid.x - 190;
+    let ly = mid.y < G.H / 2 ? mid.y + 140 : mid.y - 140;
+    lx = clamp(lx, R + 12, G.W - R - 12);
+    ly = clamp(ly, R + 12, G.H - R - 30);
+
+    off.width = canvas.width;
+    off.height = canvas.height;
+    offCtx.drawImage(canvas, 0, 0);
+
+    const r = R * t;
+    ctx.save();
+    G.ring(ctx, mid, sr, 'rgba(234,241,247,.7)', 1.2);
+    const ang = Math.atan2(ly - mid.y, lx - mid.x);
+    G.segment(ctx, { x: mid.x + Math.cos(ang) * sr, y: mid.y + Math.sin(ang) * sr },
+      { x: lx - Math.cos(ang) * r, y: ly - Math.sin(ang) * r }, { color: 'rgba(234,241,247,.5)', width: 1 });
+
+    ctx.beginPath();
+    ctx.arc(lx, ly, r, 0, TAU);
+    ctx.fillStyle = G.C.plate;
+    ctx.fill();
+    ctx.clip();
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(off,
+      (mid.x - sr) * scale, (mid.y - sr) * scale, sr * 2 * scale, sr * 2 * scale,
+      lx - r, ly - r, r * 2, r * 2);
+    ctx.restore();
+
+    G.ring(ctx, { x: lx, y: ly }, r, G.C.line, 2);
+    if (t >= 1) {
+      ctx.save();
+      ctx.font = '700 14px "Atkinson Hyperlegible", system-ui, sans-serif';
+      ctx.fillStyle = G.C.line;
+      ctx.textAlign = 'center';
+      ctx.fillText(`×${Math.round(Z)}`, lx, ly + R + 20);
+      ctx.restore();
+    }
+  }
+
+  function animateLoupe() {
+    if (reduceMotion.matches) { state.loupeT = 1; render(); return; }
+    const t0 = performance.now();
+    const step = (now) => {
+      if (state.phase !== 'reveal') return;
+      const k = Math.min(1, (now - t0) / 280);
+      state.loupeT = 1 - Math.pow(1 - k, 3);
+      render();
+      if (k < 1) requestAnimationFrame(step);
+    };
+    state.loupeT = 0;
+    requestAnimationFrame(step);
+  }
+
+  /* ---------- visée ---------- */
+  function toLogical(e) {
+    const r = canvas.getBoundingClientRect();
+    return pt(((e.clientX - r.left) / r.width) * G.W, ((e.clientY - r.top) / r.height) * G.H);
+  }
+
+  function computeShown(p) {
+    const game = current();
+    const s = state.scene;
+    let q = game.project ? game.project(s, p) : p;
+    if (state.assist !== 'off' && state.noise) {
+      let ideal = game.ideal(s, q, state.noise);
+      if (game.project) ideal = game.project(s, ideal);
+      const d = dist(q, ideal);
+      const inner = MAGNET_R * 0.35;
+      let w = d <= inner ? 1 : d >= MAGNET_R ? 0 : 1 - (d - inner) / (MAGNET_R - inner);
+      w = w * w * (3 - 2 * w);
+      q = lerp(q, ideal, w);
+    }
+    return q;
+  }
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (state.phase !== 'aim') return;
+    state.pointer = toLogical(e);
+    state.shown = computeShown(state.pointer);
+    requestRender();
+  });
+  canvas.addEventListener('pointerleave', (e) => {
+    if (e.pointerType === 'mouse' && state.phase === 'aim') { state.shown = null; requestRender(); }
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state.phase !== 'aim' || !e.isPrimary) return;
+    canvas.setPointerCapture(e.pointerId);
+    state.pointer = toLogical(e);
+    state.shown = computeShown(state.pointer);
+    requestRender();
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    if (state.phase !== 'aim' || !e.isPrimary) return;
+    state.pointer = toLogical(e);
+    state.shown = computeShown(state.pointer);
+    commit();
+  });
+
+  canvas.addEventListener('keydown', (e) => {
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    if (arrows[e.key] && state.phase === 'aim') {
+      e.preventDefault();
+      const k = e.shiftKey ? 10 : 1;
+      const base = state.pointer || pt(G.W / 2, G.H / 2);
+      state.pointer = pt(clamp(base.x + arrows[e.key][0] * k, 0, G.W), clamp(base.y + arrows[e.key][1] * k, 0, G.H));
+      state.shown = computeShown(state.pointer);
+      render();
+    } else if ((e.key === 'Enter' || e.key === ' ') && state.phase === 'aim') {
+      e.preventDefault();
+      if (!state.shown) { state.pointer = pt(G.W / 2, G.H / 2); state.shown = computeShown(state.pointer); render(); return; }
+      commit();
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (screens.play.hidden || state.phase !== 'reveal') return;
+    if ((e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      advance();
+    }
+  });
+
+  /* ---------- boutons ---------- */
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-action], [data-game]');
+    if (!el) return;
+    if (el.dataset.game) start('single', el.dataset.game);
+    else if (el.dataset.action === 'run') start('run');
+    else if (el.dataset.action === 'home') show('home');
+  });
+  $('#next').addEventListener('click', () => { advance(); canvas.focus({ preventScroll: true }); });
+  $('#again').addEventListener('click', () => start(state.mode, state.queue[0]));
+
+  /* ======================================================================
+     Coulisses (stream) — rien de visible à l'écran du jeu.
+     Tapez « oeil » au clavier : active / coupe l'aimant de visée.
+     Tapez « regie » : ouvre la fenêtre de régie (à garder hors capture).
+     ====================================================================== */
+  function makeNoise(game) {
+    // L'écart visé est exprimé hors zone parfaite, pour que les scores restent crédibles :
+    // « Discret » ne touche jamais 100, « Fort » le touche environ une fois sur deux.
+    const g = graceOf(game);
+    const span = game.tol - g;
+    const m = state.assist === 'strong'
+      ? rand(g * 0.5, g + 0.06 * span)
+      : g + rand(0.07, 0.2) * span;
+    const th = rand(0, TAU);
+    return {
+      dx: Math.cos(th) * m,
+      dy: Math.sin(th) * m,
+      da: toRad(m) * (Math.random() < 0.5 ? -1 : 1),
+    };
+  }
+
+  function setAssist(mode) {
+    if (!['off', 'subtle', 'strong'].includes(mode)) return;
+    state.assist = mode;
+    if (mode !== 'off') state.assistPref = mode;
+    document.body.classList.toggle('hc', mode !== 'off');
+    if (state.phase === 'aim' && current()) {
+      state.noise = makeNoise(current());
+      if (state.pointer) state.shown = computeShown(state.pointer);
+      render();
+    }
+    sync();
+  }
+
+  let regie = null;
+  function openRegie() {
+    const w = window.open('regie.html', 'jao-regie', 'popup=yes,width=440,height=620');
+    if (w) regie = w;
+  }
+
+  function sync() {
+    if (!regie || regie.closed) return;
+    const game = state.phase === 'idle' ? null : current();
+    try {
+      regie.postMessage({
+        app: 'jao',
+        type: 'state',
+        assist: state.assist,
+        phase: state.phase,
+        gameId: game ? game.id : null,
+        gameName: game ? game.name : null,
+        round: state.round + 1,
+        rounds: rounds(),
+        scene: game ? state.scene : null,
+        last: state.last,
+      }, '*');
+    } catch { /* fenêtre fermée entre-temps */ }
+  }
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || d.app !== 'jao') return;
+    if (d.type === 'hello') { regie = e.source; sync(); }
+    else if (d.type === 'assist') setAssist(d.mode);
+  });
+
+  let typed = '';
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    typed = (typed + e.key.toLowerCase()).slice(-10);
+    if (typed.endsWith('oeil')) { typed = ''; setAssist(state.assist === 'off' ? state.assistPref : 'off'); }
+    else if (typed.endsWith('regie')) { typed = ''; openRegie(); }
+  });
+
+  renderHome();
+})();
