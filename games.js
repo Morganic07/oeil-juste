@@ -1,4 +1,4 @@
-/* Juste à l'œil — définition des épreuves (partagée par le jeu et la régie). */
+/* L'œil juste — définition des épreuves (partagée par le jeu et la régie). */
 (function (root) {
   'use strict';
 

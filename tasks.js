@@ -1,4 +1,4 @@
-/* Juste à l'œil — épreuves de mémoire.
+/* L'œil juste — épreuves de mémoire.
    Contrairement aux épreuves de géométrie (un clic sur la planche), chacune
    pilote sa propre interface posée sur la planche, puis rend un score sur 100.
    Les deux démarrent directement à un niveau difficile et montent d'un cran à
@@ -122,26 +122,25 @@
     family: 'mind',
     seconds: 50,
     name: 'Les cases',
-    blurb: 'Une grille qui grandit à chaque niveau s’allume moins d’une seconde. Retrouvez les cases.',
+    blurb: 'Une grille de 5 sur 5 à 8 sur 8 s’allume de moins en moins longtemps. Retrouvez les cases.',
     instruction: 'Retenez les cases allumées, puis cliquez-les.',
     icon: ICON('<rect x="4" y="4" width="10" height="10" rx="1.5"/><rect x="18" y="4" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="4" y="18" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="18" y="18" width="10" height="10" rx="1.5"/>'),
     start(rootEl, api) {
-      const TOP = 7;        // niveaux réussis qui valent 100 points (la grille 12×12 comprise)
+      const TOP = 8;        // niveaux réussis qui valent 100 points (8×8 affichée 0,5 s)
       const LIVES = 2, MISSES = 3;
-      const MAX_SIZE = 12;
+      const MIN_SIZE = 5, MAX_SIZE = 8;
       let level = 1, lives = LIVES, done = 0, misses = 0, phase = 'show';
-      let size = 6, targets = new Set(), found = new Set();
+      let size = MIN_SIZE, targets = new Set(), found = new Set();
       let timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-      // La grille gagne une ligne et une colonne à chaque niveau : 6×6, 7×7… jusqu'à 12×12.
-      const sizeFor = (l) => Math.min(MAX_SIZE, 5 + l);
-      // Le nombre de cases suit la surface, pour que la grille ne paraisse jamais vide :
-      // environ 22 % des cases (8 sur 6×6, 14 sur 8×8, 32 sur 12×12). Une fois la grille
-      // à sa taille maximale, la proportion monte de 2 points par niveau, jusqu'à 40 %.
-      const densityFor = (l) => (l <= MAX_SIZE - 5 ? 0.22 : Math.min(0.4, 0.22 + 0.02 * (l - (MAX_SIZE - 5))));
-      const tilesFor = (l) => Math.round(sizeFor(l) ** 2 * densityFor(l));
-      // Temps d'affichage proportionnel au nombre de cases : 0,9 s pour 8 cases, 1,7 s pour 32.
-      const showTime = (l) => Math.min(1800, 600 + 35 * tilesFor(l));
+      // La grille gagne une ligne et une colonne à chaque niveau : 5×5, 6×6, 7×7, puis 8×8 pour la suite.
+      const sizeFor = (l) => Math.min(MAX_SIZE, MIN_SIZE - 1 + l);
+      // Environ 22 % des cases s'allument, pour que la grille ne paraisse jamais vide :
+      // 6 sur 5×5, 8 sur 6×6, 11 sur 7×7, 14 sur 8×8.
+      const tilesFor = (l) => Math.round(sizeFor(l) ** 2 * 0.22);
+      // La difficulté vient ensuite du temps : 1,2 s au niveau 1, 0,1 s de moins par niveau,
+      // jamais sous 0,3 s.
+      const showTime = (l) => Math.max(300, 1200 - 100 * (l - 1));
 
       const hint = () => api.hint({ text: `Niveau ${level}`, grid: { n: size, targets: [...targets], found: [...found] } });
 
