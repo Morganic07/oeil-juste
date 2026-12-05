@@ -4,11 +4,17 @@
    Toutes montent d'un cran à chaque réussite : on joue jusqu'à l'erreur, ou
    jusqu'au plafond d'affichage.
 
-   Contrat : start(root, api) → { stop() }
+   Contrat : start(root, api, opts) → { stop() }
      api.finish({ score, text })  fin de l'épreuve (text : HTML du bilan)
      api.instr(html)              consigne sous la planche
      api.hint({ text, grid, seq }) ce que la régie doit afficher
      api.assist()                 'off' | 'on'
+     opts                         { start, limit, time }, réglés à l'accueil (voir « options »)
+
+   Réglages communs aux trois épreuves :
+     start  incrémentation minimum : éléments à retenir au premier niveau
+     limit  incrémentation maximum : le plafond, qui vaut 100 points et clôt la partie
+     time   temps de réflexion, en secondes : durée d'affichage au premier niveau
 */
 (function (root) {
   'use strict';
@@ -27,6 +33,12 @@
   const ICON = (body) =>
     `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
+  // Barème relatif : réussir le niveau de départ rapporte une part, atteindre le plafond 100.
+  const ladderScore = (best, start, limit) =>
+    best < start ? 0 : Math.round(clamp((best - start + 1) / (limit - start + 1), 0, 1) * 100);
+  const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+  const fmtSec = (s) => `${String(Math.round(s * 10) / 10).replace('.', ',')} s`;
+
   /* ------------------------------------------------------------------ */
   const chiffres = {
     id: 'chiffres',
@@ -34,18 +46,24 @@
     family: 'mind',
     seconds: 40,
     name: 'Les chiffres',
-    blurb: 'Retenez 10 chiffres en quelques secondes, puis un de plus à chaque réussite.',
+    blurb: 'Retenez un nombre affiché quelques secondes, puis un chiffre de plus à chaque réussite.',
     instruction: 'Mémorisez le nombre, puis tapez-le.',
     icon: ICON('<rect x="4" y="6" width="24" height="20" rx="3"/><path d="M10 13l2-1.5V21"/><path d="M16 13.5a2 2 0 1 1 3.4 1.4L16 21h4.5"/>'),
-    start(rootEl, api) {
-      const FIRST = 10;    // longueur de départ
-      const TOP = 18;      // longueur qui vaut 100 points
-      const LIMIT = 40;    // garde-fou d'affichage
+    // 40 chiffres : au-delà, le nombre ne tient plus sur la planche.
+    options: [
+      { key: 'start', label: 'Incrémentation minimum', min: 3, max: 40, step: 1, def: 10, fmt: (v) => plural(v, 'chiffre') },
+      { key: 'limit', label: 'Incrémentation maximum', min: 3, max: 40, step: 1, def: 18, fmt: (v) => plural(v, 'chiffre') },
+      { key: 'time', label: 'Temps de réflexion', min: 1, max: 15, step: 0.5, def: 3.5, fmt: fmtSec },
+    ],
+    optionsNote: 'Le temps de réflexion vaut pour le premier nombre ; chaque chiffre ajouté donne 0,2 s de plus.',
+    start(rootEl, api, opts) {
+      const FIRST = opts.start;  // longueur de départ
+      const LIMIT = opts.limit;  // plafond : 100 points, fin de la partie
       let n = FIRST, best = 0, number = '';
       let timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-      // 10 chiffres : 3,5 s ; chaque chiffre en plus ajoute 0,2 s.
-      const showTime = (len) => 1500 + 200 * len;
+      // Temps réglé pour le premier nombre ; chaque chiffre en plus ajoute 0,2 s.
+      const showTime = (len) => Math.round(opts.time * 1000 + 200 * (len - FIRST));
       // Lecture par paquets de 3, comme un numéro de téléphone.
       const grouped = (s) => s.replace(/(\d{3})(?=\d)/g, '$1 ');
 
@@ -92,13 +110,13 @@
         later(show, 900);
       }
       function end(answer) {
-        // 10 chiffres retenus : 11 points ; 18 et plus : 100.
-        const score = best < FIRST ? 0 : Math.round(clamp((best - FIRST + 1) / (TOP - FIRST + 1), 0, 1) * 100);
+        // Avec les réglages par défaut (10 à 18) : 10 chiffres retenus, 11 points ; 18, 100.
+        const score = ladderScore(best, FIRST, LIMIT);
         const won = answer === number;
         const diff = [...number].map((d, i) => (answer[i] === d ? d : `<mark>${d}</mark>`)).join('');
         rootEl.innerHTML = `
           <div class="task-center">
-            <p class="task-kicker">${won ? 'Plafond d’affichage atteint' : 'Le nombre était'}</p>
+            <p class="task-kicker">${won ? 'Plafond atteint' : 'Le nombre était'}</p>
             <p class="num-show">${won ? grouped(number) : diff}</p>
             ${won ? '' : `<p class="task-hint">Votre réponse&nbsp;: ${esc(answer) || '(vide)'}</p>`}
           </div>`;
@@ -122,25 +140,30 @@
     family: 'mind',
     seconds: 50,
     name: 'Les cases',
-    blurb: 'Une grille de 5 sur 5 à 8 sur 8 s’allume de moins en moins longtemps. Retrouvez les cases.',
+    blurb: 'Des cases s’allument, une de plus et un peu moins longtemps à chaque niveau. Retrouvez-les.',
     instruction: 'Retenez les cases allumées, puis cliquez-les.',
     icon: ICON('<rect x="4" y="4" width="10" height="10" rx="1.5"/><rect x="18" y="4" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="4" y="18" width="10" height="10" rx="1.5" fill="currentColor"/><rect x="18" y="18" width="10" height="10" rx="1.5"/>'),
-    start(rootEl, api) {
-      const TOP = 8;        // niveaux réussis qui valent 100 points (8×8 affichée 0,5 s)
+    // 30 cases au plus : sur la grille de 8×8, presque une sur deux est allumée.
+    options: [
+      { key: 'start', label: 'Incrémentation minimum', min: 2, max: 30, step: 1, def: 6, fmt: (v) => plural(v, 'case') },
+      { key: 'limit', label: 'Incrémentation maximum', min: 2, max: 30, step: 1, def: 14, fmt: (v) => plural(v, 'case') },
+      { key: 'time', label: 'Temps de réflexion', min: 0.3, max: 5, step: 0.1, def: 1.2, fmt: fmtSec },
+    ],
+    optionsNote: 'Le temps de réflexion vaut pour le premier niveau ; il perd 0,1 s à chaque niveau, sans descendre sous 0,3 s.',
+    start(rootEl, api, opts) {
       const LIVES = 2, MISSES = 3;
       const MIN_SIZE = 5, MAX_SIZE = 8;
       let level = 1, lives = LIVES, done = 0, misses = 0, phase = 'show';
       let size = MIN_SIZE, targets = new Set(), found = new Set();
       let timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, ms));
-      // La grille gagne une ligne et une colonne à chaque niveau : 5×5, 6×6, 7×7, puis 8×8 pour la suite.
-      const sizeFor = (l) => Math.min(MAX_SIZE, MIN_SIZE - 1 + l);
-      // Environ 22 % des cases s'allument, pour que la grille ne paraisse jamais vide :
-      // 6 sur 5×5, 8 sur 6×6, 11 sur 7×7, 14 sur 8×8.
-      const tilesFor = (l) => Math.round(sizeFor(l) ** 2 * 0.22);
-      // La difficulté vient ensuite du temps : 1,2 s au niveau 1, 0,1 s de moins par niveau,
-      // jamais sous 0,3 s.
-      const showTime = (l) => Math.max(300, 1200 - 100 * (l - 1));
+      // Une case de plus par niveau, du minimum au plafond réglés.
+      const tilesFor = (l) => Math.min(opts.limit, opts.start + l - 1);
+      // La grille suit le nombre de cases pour qu'environ 22 % s'allument :
+      // 6 cases sur 5×5, 8 sur 6×6, 11 sur 7×7, 14 et plus sur 8×8.
+      const sizeFor = (l) => clamp(Math.round(Math.sqrt(tilesFor(l) / 0.22)), MIN_SIZE, MAX_SIZE);
+      // Le temps réglé au niveau 1, puis 0,1 s de moins par niveau, jamais sous 0,3 s.
+      const showTime = (l) => Math.max(300, Math.round(opts.time * 1000) - 100 * (l - 1));
 
       const hint = () => api.hint({ text: `Niveau ${level}`, grid: { n: size, targets: [...targets], found: [...found] } });
 
@@ -180,6 +203,7 @@
           if (found.size === targets.size) {
             phase = 'wait';
             done = level;
+            if (tilesFor(level) >= opts.limit) return later(() => end(true), 650);
             level += 1;
             later(round, 650);
           }
@@ -198,12 +222,13 @@
         later(round, 1100);
       }
 
-      function end() {
+      function end(won = false) {
         phase = 'over';
-        const score = Math.round(clamp(done / TOP, 0, 1) * 100);
+        // Barème relatif : chaque niveau réussi rapproche du plafond, qui vaut 100.
+        const score = ladderScore(done ? tilesFor(done) : 0, opts.start, opts.limit);
         rootEl.querySelectorAll('.vm-cell').forEach((c) => { c.disabled = true; });
         const stats = rootEl.querySelector('.vm-stats');
-        if (stats) stats.textContent = 'Plus de vie';
+        if (stats) stats.textContent = won ? 'Plafond atteint' : 'Plus de vie';
         api.finish({
           score,
           text: done
@@ -265,19 +290,37 @@
     blurb: 'Des nombres éparpillés sur une grille. Retenez leur place, puis cliquez-les dans l’ordre.',
     instruction: 'Retenez où sont les nombres, puis cliquez sur 1 pour les cacher.',
     icon: ICON('<rect x="3" y="7" width="26" height="18" rx="2"/><path d="M8 12.5l1.6-1V17"/><path d="M19 12h3.2l-2 2.2a1.8 1.8 0 1 1-1.5 2.9"/><rect x="12" y="18" width="4" height="4" rx=".8" fill="currentColor"/>'),
-    start(rootEl, api) {
+    // 24 nombres au plus : au-delà, la grille devient illisible.
+    options: [
+      { key: 'start', label: 'Incrémentation minimum', min: 2, max: 24, step: 1, def: 4, fmt: (v) => plural(v, 'nombre') },
+      { key: 'limit', label: 'Incrémentation maximum', min: 2, max: 24, step: 1, def: 16, fmt: (v) => plural(v, 'nombre') },
+      { key: 'time', label: 'Temps de réflexion', min: 0, max: 60, step: 1, def: 0, fmt: (v) => (v ? fmtSec(v) : 'Illimité') },
+    ],
+    optionsNote: 'Illimité : les nombres restent affichés jusqu’au clic sur 1. Sinon, ils se cachent d’eux-mêmes à la fin du temps, quelle que soit la longueur de la suite.',
+    start(rootEl, api, opts) {
       const COLS = 8, ROWS = 5;   // 40 places, de quoi loger le plafond
-      const FIRST = 4;            // nombres au premier niveau
-      const TOP = 16;             // longueur qui vaut 100 points
-      const LIMIT = 24;           // plafond : au-delà, la grille devient illisible
+      const FIRST = opts.start;   // nombres au premier niveau
+      const LIMIT = opts.limit;   // plafond : 100 points, fin de la partie
       const LIVES = 3;
       // Une erreur coûte une vie mais ne raccourcit pas la suite : on rejoue la même longueur,
-      // sur une nouvelle disposition. Pas de chrono pour mémoriser : cliquer sur 1 lance la manche.
-      let n = FIRST, best = 0, lives = LIVES, next = 1, phase = 'show';
+      // sur une nouvelle disposition. Cliquer sur 1 cache les nombres ; si un temps de réflexion
+      // est réglé, ils se cachent aussi d'eux-mêmes quand il est écoulé.
+      let n = FIRST, best = 0, lives = LIVES, next = 1, phase = 'show', roundId = 0;
       let spots = [];             // spots[k] = case du nombre k + 1
       let timers = [];
       const later = (fn, ms) => timers.push(setTimeout(fn, ms));
       const cellOf = (k) => rootEl.querySelector(`.seq-cell[data-n="${k}"]`);
+
+      function mask() {
+        phase = 'input';
+        rootEl.querySelectorAll('.seq-cell').forEach((c) => {
+          c.classList.add('is-masked');
+          c.setAttribute('aria-label', 'Case cachée');
+        });
+        const bar = rootEl.querySelector('.timebar');
+        if (bar) bar.remove();
+        api.instr(`Cliquez les cases dans l’ordre, de 1 à ${n}.`);
+      }
 
       const hint = () => api.hint({
         text: `${n} nombres`,
@@ -289,17 +332,24 @@
         const at = new Map(spots.map((i, k) => [i, k + 1]));
         next = 1;
         phase = 'show';
+        const dur = Math.round(opts.time * 1000);
         rootEl.innerHTML = `
           <div class="task-center">
-            <p class="task-kicker seq-stats">${n} nombres, ${lives} vie${lives > 1 ? 's' : ''}</p>
+            <p class="task-kicker seq-stats">${n} nombres, ${lives} vie${lives > 1 ? 's' : ''}${dur ? `, ${fmtSec(opts.time)}` : ''}</p>
             <div class="seq-grid" style="--cols:${COLS};--rows:${ROWS}" role="group" aria-label="Grille de ${n} nombres">
               ${[...Array(COLS * ROWS).keys()].map((i) => at.has(i)
                 ? `<button type="button" class="seq-cell" data-n="${at.get(i)}" aria-label="${at.get(i)}">${at.get(i)}</button>`
                 : '<span class="seq-gap"></span>').join('')}
             </div>
+            ${dur ? `<div class="timebar"><i style="animation-duration:${dur}ms"></i></div>` : ''}
           </div>`;
-        api.instr('Prenez votre temps, puis cliquez sur 1&nbsp;: les autres nombres se cachent.');
+        api.instr(dur
+          ? 'Retenez les nombres&nbsp;: ils se cachent à la fin du temps, ou dès que vous cliquez sur 1.'
+          : 'Prenez votre temps, puis cliquez sur 1&nbsp;: les autres nombres se cachent.');
         hint();
+        // Ce minuteur ne doit cacher que la grille de sa propre manche.
+        const id = ++roundId;
+        if (dur) later(() => { if (roundId === id && phase === 'show') mask(); }, dur);
       }
 
       function tap(cell) {
@@ -309,14 +359,7 @@
         // Pendant la mémorisation, seul le 1 réagit : un clic égaré ne coûte rien.
         if (phase === 'show' && k !== 1) return;
         if (k === next) {
-          if (phase === 'show') {
-            phase = 'input';
-            rootEl.querySelectorAll('.seq-cell').forEach((c) => {
-              c.classList.add('is-masked');
-              c.setAttribute('aria-label', 'Case cachée');
-            });
-            api.instr(`Cliquez les cases dans l’ordre, de 1 à ${n}.`);
-          }
+          if (phase === 'show') mask();
           cell.classList.add('is-ok');
           next += 1;
           hint();
@@ -348,8 +391,8 @@
 
       function end() {
         phase = 'over';
-        // 4 nombres réussis : 8 points ; 16 et plus : 100.
-        const score = best < FIRST ? 0 : Math.round(clamp((best - FIRST + 1) / (TOP - FIRST + 1), 0, 1) * 100);
+        // Avec les réglages par défaut (4 à 16) : 4 nombres réussis, 8 points ; 16, 100.
+        const score = ladderScore(best, FIRST, LIMIT);
         rootEl.innerHTML = `
           <div class="task-center">
             <p class="task-kicker">${best >= LIMIT ? 'Plafond atteint' : 'Plus de vie'}</p>

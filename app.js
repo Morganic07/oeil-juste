@@ -48,6 +48,18 @@
 
   /* ---------- réglages du parcours ---------- */
   const ALL_IDS = G.games.map((g) => g.id);
+  // Épreuves de mémoire réglables : chacune décrit ses réglages dans « options » (tasks.js).
+  const TUNABLE = G.games.filter((g) => Array.isArray(g.options));
+  const optOf = (g, key) => g.options.find((o) => o.key === key);
+  // Ramène une valeur sur la grille du réglage ; l'arrondi au dixième absorbe les erreurs de flottants.
+  const snap = (o, v) => clamp(Math.round((Math.round((v - o.min) / o.step) * o.step + o.min) * 10) / 10, o.min, o.max);
+  function cleanOpts(g, raw) {
+    const out = {};
+    for (const o of g.options) out[o.key] = raw && Number.isFinite(raw[o.key]) ? snap(o, raw[o.key]) : o.def;
+    // Le plafond ne peut pas être sous le départ.
+    if (out.start > out.limit) out.limit = out.start;
+    return out;
+  }
   function readSettings() {
     let s = {};
     try { s = JSON.parse(localStorage.getItem('jao.settings') || '{}'); } catch { /* réglages illisibles */ }
@@ -58,7 +70,8 @@
       ? ALL_IDS.filter((id) => s.ids.includes(id) || !known.includes(id))
       : ALL_IDS.slice();
     const count = Number.isInteger(s.count) ? clamp(s.count, COUNT_MIN, COUNT_MAX) : ALL_IDS.length;
-    return { ids: ids.length ? ids : ALL_IDS.slice(), count };
+    const opts = Object.fromEntries(TUNABLE.map((g) => [g.id, cleanOpts(g, s.opts && s.opts[g.id])]));
+    return { ids: ids.length ? ids : ALL_IDS.slice(), count, opts };
   }
   let settings = readSettings();
   function saveSettings() {
@@ -180,7 +193,64 @@
     if (n > k) note = `Avec ${n} épreuves pour ${k} jeu${k > 1 ? 'x' : ''} coché${k > 1 ? 's' : ''}, certains reviendront plusieurs fois. ${note}`;
     else if (n < k) note = `${n} jeu${n > 1 ? 'x' : ''} tiré${n > 1 ? 's' : ''} au hasard parmi les ${k} cochés à chaque partie.`;
     $('#setup-note').textContent = note;
+    renderOpts();
   }
+
+  /* Réglages des épreuves de mémoire : valent pour le parcours comme pour l'entraînement. */
+  const MINUS = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg>';
+  const PLUS = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10"/></svg>';
+  function renderOpts() {
+    const box = $('#mind-opts');
+    if (!box.children.length) {
+      box.innerHTML = TUNABLE.map((g) => `
+        <div class="opt-group" role="group" aria-labelledby="opt-${g.id}">
+          <h4 class="opt-title" id="opt-${g.id}"><span class="chip-icon">${g.icon}</span>${g.name}</h4>
+          ${g.options.map((o) => `
+            <div class="setup-row">
+              <span class="setup-label" id="opt-${g.id}-${o.key}">${o.label}</span>
+              <div class="stepper stepper-opt" role="group" aria-labelledby="opt-${g.id}-${o.key}">
+                <button type="button" data-opt="${g.id}:${o.key}" data-dir="-1" aria-label="${o.label}, ${g.name} : diminuer">${MINUS}</button>
+                <output data-opt-out="${g.id}:${o.key}" aria-live="polite"></output>
+                <button type="button" data-opt="${g.id}:${o.key}" data-dir="1" aria-label="${o.label}, ${g.name} : augmenter">${PLUS}</button>
+              </div>
+            </div>`).join('')}
+          ${g.optionsNote ? `<p class="setup-note">${g.optionsNote}</p>` : ''}
+          <button type="button" class="link" data-opt-reset="${g.id}">Valeurs par défaut</button>
+        </div>`).join('');
+    }
+    for (const g of TUNABLE) {
+      const cur = settings.opts[g.id];
+      for (const o of g.options) {
+        const id = `${g.id}:${o.key}`;
+        box.querySelector(`[data-opt-out="${id}"]`).textContent = o.fmt(cur[o.key]);
+        box.querySelector(`[data-opt="${id}"][data-dir="-1"]`).disabled = cur[o.key] <= o.min;
+        box.querySelector(`[data-opt="${id}"][data-dir="1"]`).disabled = cur[o.key] >= o.max;
+      }
+      const isDefault = g.options.every((o) => cur[o.key] === o.def);
+      // Désactivé plutôt que masqué : le bouton qui vient de servir garde le focus clavier.
+      box.querySelector(`[data-opt-reset="${g.id}"]`).disabled = isDefault;
+    }
+  }
+
+  $('#mind-opts').addEventListener('click', (e) => {
+    const step = e.target.closest('[data-opt]');
+    const reset = e.target.closest('[data-opt-reset]');
+    if (step) {
+      const [id, key] = step.dataset.opt.split(':');
+      const g = G.byId[id];
+      const o = optOf(g, key);
+      const cur = settings.opts[id];
+      cur[key] = snap(o, cur[key] + Number(step.dataset.dir) * o.step);
+      // Le départ pousse le plafond, et le plafond le départ : jamais de départ au-dessus du plafond.
+      if (key === 'start' && cur.start > cur.limit) cur.limit = cur.start;
+      if (key === 'limit' && cur.limit < cur.start) cur.start = cur.limit;
+    } else if (reset) {
+      const g = G.byId[reset.dataset.optReset];
+      settings.opts[g.id] = cleanOpts(g, null);
+    } else return;
+    saveSettings();
+    renderOpts();
+  });
 
   $('#chips').addEventListener('change', (e) => {
     const box = e.target;
@@ -253,7 +323,7 @@
     };
     let ctrl = null;
     task = ctrl = { stop() {} };
-    const real = game.start(stage, api);
+    const real = game.start(stage, api, settings.opts[game.id]);
     ctrl.stop = () => real.stop();
   }
 
