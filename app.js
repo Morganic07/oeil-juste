@@ -155,7 +155,7 @@
   const FAMILIES = [
     { id: 'eye', title: 'Coup d’œil', cls: 'tiles' },
     { id: 'mind', title: 'Mémoire', cls: 'tiles',
-      note: 'L’incrémentation fixe le nombre d’éléments à retenir&nbsp;: le minimum au premier niveau, le maximum en fin de partie. Atteindre le maximum rapporte 100 points.' },
+      note: 'Chaque jeu se joue en un nombre fixe d’essais, sans vies. Un essai réussi ajoute un élément au suivant, un essai raté rejoue la même longueur. L’incrémentation fixe le nombre d’éléments à retenir&nbsp;: le minimum au premier essai, le maximum comme plafond, qui rapporte 100 points.' },
     { id: 'keys', title: 'Clavier', cls: 'tiles' },
     { id: 'geo', title: 'Géographie', cls: 'tiles' },
   ];
