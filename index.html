@@ -31,7 +31,7 @@
       <div class="hero">
         <div class="hero-copy">
           <h1 id="home-title">Ni règle, ni compas.<br>Juste votre œil.</h1>
-          <p class="lede">Neuf épreuves de coup d’œil&nbsp;: trouver un milieu, un centre, un angle droit, deviner une corrélation. Et trois de mémoire, qui ne font que monter en difficulté. Chaque réponse est mesurée et notée sur 100.</p>
+          <p class="lede">Neuf épreuves de coup d’œil&nbsp;: trouver un milieu, un centre, un angle droit, deviner une corrélation. Trois de mémoire, qui ne font que monter en difficulté, une course de frappe et deux de géographie. Chaque réponse est mesurée et notée sur 100.</p>
           <div class="hero-actions">
             <button class="btn btn-primary" type="button" data-action="run">Lancer le parcours</button>
             <p class="record" id="home-record"></p>
@@ -64,10 +64,10 @@
                 <button type="button" class="link" data-pick="match">Une épreuve par jeu coché</button>
               </div>
               <p class="setup-note" id="setup-note"></p>
-              <section class="setup-mind" aria-labelledby="mind-title">
-                <h3 class="setup-label" id="mind-title">Jeux de mémoire</h3>
-                <p class="setup-note">L’incrémentation fixe le nombre d’éléments à retenir&nbsp;: le minimum au premier niveau, le maximum en fin de partie. Atteindre le maximum rapporte 100 points. Ces réglages valent aussi pour l’entraînement.</p>
-                <div id="mind-opts"></div>
+              <section class="setup-games" aria-labelledby="games-title">
+                <h3 class="setup-label" id="games-title">Réglages des épreuves</h3>
+                <p class="setup-note">Ils valent pour le parcours comme pour l’entraînement.</p>
+                <div id="game-opts"></div>
               </section>
             </div>
           </details>
@@ -148,6 +148,8 @@
 
   <script src="games.js"></script>
   <script src="tasks.js"></script>
+  <script src="typing.js"></script>
+  <script src="geo.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

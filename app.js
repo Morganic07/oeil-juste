@@ -36,6 +36,7 @@
     loupeT: 1,
     assist: 'off',       // 'off' | 'on'
     noise: null,
+    revealAt: 0,         // instant du dernier passage en 'reveal'
   };
 
   /* ---------- records ---------- */
@@ -48,18 +49,39 @@
 
   /* ---------- réglages du parcours ---------- */
   const ALL_IDS = G.games.map((g) => g.id);
-  // Épreuves de mémoire réglables : chacune décrit ses réglages dans « options » (tasks.js).
-  const TUNABLE = G.games.filter((g) => Array.isArray(g.options));
-  const optOf = (g, key) => g.options.find((o) => o.key === key);
+  /* Réglages des épreuves. Une épreuve décrit les siens dans « options » ; plusieurs épreuves
+     peuvent partager un groupe déclaré dans G.optionGroups (« optionsGroup » : son id).
+     Types de réglage :
+       nombre (par défaut) { min, max, step, def, fmt }  pas à pas
+       'toggle'            { def }                       oui / non
+       'multi'             { choices, def }              au moins un choix coché */
+  const GROUPS = [
+    ...G.games.filter((g) => Array.isArray(g.options) && !g.optionsGroup).map((g) => ({
+      id: g.id, title: g.name, icon: g.icon, family: g.family, options: g.options, note: g.optionsNote,
+    })),
+    ...(G.optionGroups || []),
+  ];
+  const groupById = Object.fromEntries(GROUPS.map((gr) => [gr.id, gr]));
+  const groupIdOf = (g) => g.optionsGroup || (Array.isArray(g.options) ? g.id : null);
+  const optOf = (gr, key) => gr.options.find((o) => o.key === key);
   // Ramène une valeur sur la grille du réglage ; l'arrondi au dixième absorbe les erreurs de flottants.
   const snap = (o, v) => clamp(Math.round((Math.round((v - o.min) / o.step) * o.step + o.min) * 10) / 10, o.min, o.max);
-  function cleanOpts(g, raw) {
+  function cleanValue(o, v) {
+    if (o.type === 'toggle') return typeof v === 'boolean' ? v : o.def;
+    if (o.type === 'multi') {
+      const picked = Array.isArray(v) ? o.choices.map((c) => c.value).filter((c) => v.includes(c)) : [];
+      return picked.length ? picked : o.def.slice();
+    }
+    return Number.isFinite(v) ? snap(o, v) : o.def;
+  }
+  function cleanOpts(gr, raw) {
     const out = {};
-    for (const o of g.options) out[o.key] = raw && Number.isFinite(raw[o.key]) ? snap(o, raw[o.key]) : o.def;
+    for (const o of gr.options) out[o.key] = cleanValue(o, raw ? raw[o.key] : undefined);
     // Le plafond ne peut pas être sous le départ.
-    if (out.start > out.limit) out.limit = out.start;
+    if (Number.isFinite(out.start) && Number.isFinite(out.limit) && out.start > out.limit) out.limit = out.start;
     return out;
   }
+  const isDefault = (o, v) => (o.type === 'multi' ? v.join() === o.def.join() : v === o.def);
   function readSettings() {
     let s = {};
     try { s = JSON.parse(localStorage.getItem('jao.settings') || '{}'); } catch { /* réglages illisibles */ }
@@ -70,7 +92,7 @@
       ? ALL_IDS.filter((id) => s.ids.includes(id) || !known.includes(id))
       : ALL_IDS.slice();
     const count = Number.isInteger(s.count) ? clamp(s.count, COUNT_MIN, COUNT_MAX) : ALL_IDS.length;
-    const opts = Object.fromEntries(TUNABLE.map((g) => [g.id, cleanOpts(g, s.opts && s.opts[g.id])]));
+    const opts = Object.fromEntries(GROUPS.map((gr) => [gr.id, cleanOpts(gr, s.opts && s.opts[gr.id])]));
     return { ids: ids.length ? ids : ALL_IDS.slice(), count, opts };
   }
   let settings = readSettings();
@@ -81,6 +103,9 @@
   }
   // Un record ne se compare qu'à une partie jouée avec les mêmes réglages.
   const runKey = () => `${settings.ids.join(',')}:${settings.count}`;
+  const optsFor = (g) => { const id = groupIdOf(g); return id ? settings.opts[id] : undefined; };
+  // Durée d'une épreuve : fixe, ou calculée d'après ses réglages (durée du chrono, nombre de pays…).
+  const secondsOf = (g) => (typeof g.seconds === 'function' ? g.seconds(optsFor(g)) : g.seconds);
 
   const shuffle = (a) => {
     for (let i = a.length - 1; i > 0; i--) {
@@ -126,9 +151,13 @@
     if (name !== 'play') { stopTask(); state.phase = 'idle'; sync(); }
   }
 
+  // « note » : présentation des réglages de la rubrique dans « Régler le parcours ».
   const FAMILIES = [
     { id: 'eye', title: 'Coup d’œil', cls: 'tiles' },
-    { id: 'mind', title: 'Mémoire', cls: 'tiles' },
+    { id: 'mind', title: 'Mémoire', cls: 'tiles',
+      note: 'L’incrémentation fixe le nombre d’éléments à retenir&nbsp;: le minimum au premier niveau, le maximum en fin de partie. Atteindre le maximum rapporte 100 points.' },
+    { id: 'keys', title: 'Clavier', cls: 'tiles' },
+    { id: 'geo', title: 'Géographie', cls: 'tiles' },
   ];
 
   function renderHome() {
@@ -156,7 +185,7 @@
 
   // Durée estimée : temps moyen des jeux cochés, multiplié par le nombre d'épreuves.
   function duration(n) {
-    const per = settings.ids.reduce((s, id) => s + G.byId[id].seconds, 0) / settings.ids.length;
+    const per = settings.ids.reduce((s, id) => s + secondsOf(G.byId[id]), 0) / settings.ids.length;
     const min = Math.round((n * per) / 60);
     return min < 1 ? 'moins d’une minute' : `environ ${min} minute${min > 1 ? 's' : ''}`;
   }
@@ -196,60 +225,115 @@
     renderOpts();
   }
 
-  /* Réglages des épreuves de mémoire : valent pour le parcours comme pour l'entraînement. */
+  /* Réglages des épreuves, rangés par rubrique : valent pour le parcours comme pour l'entraînement. */
   const MINUS = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10"/></svg>';
   const PLUS = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10h10M10 5v10"/></svg>';
-  function renderOpts() {
-    const box = $('#mind-opts');
-    if (!box.children.length) {
-      box.innerHTML = TUNABLE.map((g) => `
-        <div class="opt-group" role="group" aria-labelledby="opt-${g.id}">
-          <h4 class="opt-title" id="opt-${g.id}"><span class="chip-icon">${g.icon}</span>${g.name}</h4>
-          ${g.options.map((o) => `
-            <div class="setup-row">
-              <span class="setup-label" id="opt-${g.id}-${o.key}">${o.label}</span>
-              <div class="stepper stepper-opt" role="group" aria-labelledby="opt-${g.id}-${o.key}">
-                <button type="button" data-opt="${g.id}:${o.key}" data-dir="-1" aria-label="${o.label}, ${g.name} : diminuer">${MINUS}</button>
-                <output data-opt-out="${g.id}:${o.key}" aria-live="polite"></output>
-                <button type="button" data-opt="${g.id}:${o.key}" data-dir="1" aria-label="${o.label}, ${g.name} : augmenter">${PLUS}</button>
-              </div>
-            </div>`).join('')}
-          ${g.optionsNote ? `<p class="setup-note">${g.optionsNote}</p>` : ''}
-          <button type="button" class="link" data-opt-reset="${g.id}">Valeurs par défaut</button>
-        </div>`).join('');
+  function optControl(gr, o) {
+    const id = `${gr.id}:${o.key}`;
+    const lab = `opt-${gr.id}-${o.key}`;
+    if (o.type === 'toggle') {
+      return `
+        <label class="setup-row opt-toggle">
+          <span class="setup-label">${o.label}</span>
+          <input type="checkbox" class="switch" data-opt-toggle="${id}">
+        </label>`;
     }
-    for (const g of TUNABLE) {
-      const cur = settings.opts[g.id];
-      for (const o of g.options) {
-        const id = `${g.id}:${o.key}`;
-        box.querySelector(`[data-opt-out="${id}"]`).textContent = o.fmt(cur[o.key]);
-        box.querySelector(`[data-opt="${id}"][data-dir="-1"]`).disabled = cur[o.key] <= o.min;
-        box.querySelector(`[data-opt="${id}"][data-dir="1"]`).disabled = cur[o.key] >= o.max;
+    if (o.type === 'multi') {
+      return `
+        <fieldset class="setup-pick">
+          <legend class="setup-label">${o.label}</legend>
+          <div class="chips">
+            ${o.choices.map((c) => `
+              <label class="chip chip-text"><input type="checkbox" data-opt-multi="${id}" value="${c.value}"><span>${c.label}</span></label>`).join('')}
+          </div>
+        </fieldset>`;
+    }
+    return `
+      <div class="setup-row">
+        <span class="setup-label" id="${lab}">${o.label}</span>
+        <div class="stepper stepper-opt" role="group" aria-labelledby="${lab}">
+          <button type="button" data-opt="${id}" data-dir="-1" aria-label="${o.label}, ${gr.title} : diminuer">${MINUS}</button>
+          <output data-opt-out="${id}" aria-live="polite"></output>
+          <button type="button" data-opt="${id}" data-dir="1" aria-label="${o.label}, ${gr.title} : augmenter">${PLUS}</button>
+        </div>
+      </div>`;
+  }
+  function renderOpts() {
+    const box = $('#game-opts');
+    if (!box.children.length) {
+      box.innerHTML = FAMILIES.filter((f) => GROUPS.some((gr) => gr.family === f.id)).map((f) => `
+        <section class="opt-family" aria-labelledby="optfam-${f.id}">
+          <h3 class="opt-family-title" id="optfam-${f.id}">${f.title}</h3>
+          ${f.note ? `<p class="setup-note">${f.note}</p>` : ''}
+          ${GROUPS.filter((gr) => gr.family === f.id).map((gr) => `
+            <div class="opt-group" role="group" aria-labelledby="opt-${gr.id}">
+              <h4 class="opt-title" id="opt-${gr.id}"><span class="chip-icon">${gr.icon}</span>${gr.title}</h4>
+              ${gr.options.map((o) => optControl(gr, o)).join('')}
+              ${gr.note ? `<p class="setup-note">${gr.note}</p>` : ''}
+              <button type="button" class="link" data-opt-reset="${gr.id}">Valeurs par défaut</button>
+            </div>`).join('')}
+        </section>`).join('');
+    }
+    for (const gr of GROUPS) {
+      const cur = settings.opts[gr.id];
+      for (const o of gr.options) {
+        const id = `${gr.id}:${o.key}`;
+        const v = cur[o.key];
+        if (o.type === 'toggle') {
+          box.querySelector(`[data-opt-toggle="${id}"]`).checked = v;
+        } else if (o.type === 'multi') {
+          for (const c of box.querySelectorAll(`[data-opt-multi="${id}"]`)) {
+            c.checked = v.includes(c.value);
+            // On garde toujours au moins un choix coché.
+            c.disabled = c.checked && v.length === 1;
+          }
+        } else {
+          box.querySelector(`[data-opt-out="${id}"]`).textContent = o.fmt(v);
+          box.querySelector(`[data-opt="${id}"][data-dir="-1"]`).disabled = v <= o.min;
+          box.querySelector(`[data-opt="${id}"][data-dir="1"]`).disabled = v >= o.max;
+        }
       }
-      const isDefault = g.options.every((o) => cur[o.key] === o.def);
       // Désactivé plutôt que masqué : le bouton qui vient de servir garde le focus clavier.
-      box.querySelector(`[data-opt-reset="${g.id}"]`).disabled = isDefault;
+      box.querySelector(`[data-opt-reset="${gr.id}"]`).disabled = gr.options.every((o) => isDefault(o, cur[o.key]));
     }
   }
 
-  $('#mind-opts').addEventListener('click', (e) => {
+  const optTarget = (attr) => {
+    const [gid, key] = attr.split(':');
+    return { gr: groupById[gid], cur: settings.opts[gid], key };
+  };
+  $('#game-opts').addEventListener('click', (e) => {
     const step = e.target.closest('[data-opt]');
     const reset = e.target.closest('[data-opt-reset]');
     if (step) {
-      const [id, key] = step.dataset.opt.split(':');
-      const g = G.byId[id];
-      const o = optOf(g, key);
-      const cur = settings.opts[id];
+      const { gr, cur, key } = optTarget(step.dataset.opt);
+      const o = optOf(gr, key);
       cur[key] = snap(o, cur[key] + Number(step.dataset.dir) * o.step);
       // Le départ pousse le plafond, et le plafond le départ : jamais de départ au-dessus du plafond.
       if (key === 'start' && cur.start > cur.limit) cur.limit = cur.start;
       if (key === 'limit' && cur.limit < cur.start) cur.start = cur.limit;
     } else if (reset) {
-      const g = G.byId[reset.dataset.optReset];
-      settings.opts[g.id] = cleanOpts(g, null);
+      const gr = groupById[reset.dataset.optReset];
+      settings.opts[gr.id] = cleanOpts(gr, null);
     } else return;
     saveSettings();
-    renderOpts();
+    renderSetup();
+  });
+  $('#game-opts').addEventListener('change', (e) => {
+    const box = e.target;
+    if (!(box instanceof HTMLInputElement)) return;
+    if (box.dataset.optToggle) {
+      const { cur, key } = optTarget(box.dataset.optToggle);
+      cur[key] = box.checked;
+    } else if (box.dataset.optMulti) {
+      const { gr, cur, key } = optTarget(box.dataset.optMulti);
+      const set = new Set(cur[key]);
+      if (box.checked) set.add(box.value); else set.delete(box.value);
+      if (!set.size) { box.checked = true; return; }
+      cur[key] = optOf(gr, key).choices.map((c) => c.value).filter((v) => set.has(v));
+    } else return;
+    saveSettings();
+    renderSetup();
   });
 
   $('#chips').addEventListener('change', (e) => {
@@ -312,6 +396,7 @@
         if (!alive() || state.phase !== 'task') return;
         state.log.push({ id: game.id, score });
         state.phase = 'reveal';
+        state.revealAt = performance.now();
         showNext();
         setInstr(`${text} Soit ${score} points. ${verdict(score)}`);
         updateHud();
@@ -323,7 +408,7 @@
     };
     let ctrl = null;
     task = ctrl = { stop() {} };
-    const real = game.start(stage, api, settings.opts[game.id]);
+    const real = game.start(stage, api, optsFor(game));
     ctrl.stop = () => real.stop();
   }
 
@@ -378,6 +463,7 @@
     state.last = { p, err, score, truth: game.truthPoint(s, p) };
     state.log.push({ id: game.id, score });
     state.phase = 'reveal';
+    state.revealAt = performance.now();
     canvas.classList.add('reveal');
     showNext();
 
@@ -688,6 +774,8 @@
 
   document.addEventListener('keydown', (e) => {
     if (screens.play.hidden || state.phase !== 'reveal') return;
+    // Juste après la fin d'une épreuve de frappe, l'Espace du dernier mot ne doit pas sauter le bilan.
+    if (performance.now() - state.revealAt < 700) return;
     if ((e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       advance();
@@ -702,7 +790,8 @@
     else if (el.dataset.action === 'run') start('run');
     else if (el.dataset.action === 'home') show('home');
   });
-  $('#next').addEventListener('click', () => { advance(); canvas.focus({ preventScroll: true }); });
+  // Les épreuves autonomes placent elles-mêmes le focus (champ de saisie, grille) : la planche ne le leur vole pas.
+  $('#next').addEventListener('click', () => { advance(); if (!isTask(current())) canvas.focus({ preventScroll: true }); });
   $('#again').addEventListener('click', () => start(state.mode, state.queue[0]));
 
   /* ======================================================================
@@ -809,6 +898,8 @@
   let typed = '';
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    // Ce qu'on tape dans un champ (dactylo, nom de pays…) n'est pas un code : « oeil » est un mot de la dactylo.
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) { typed = ''; return; }
     typed = (typed + e.key.toLowerCase()).slice(-10);
     if (typed.endsWith('oeil')) { typed = ''; setAssist(state.assist === 'off' ? 'on' : 'off'); }
     else if (typed.endsWith('regie')) { typed = ''; openRegie(); }
